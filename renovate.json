@@ -1,0 +1,8 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": [
+		"local>pitolabs/renovate-config",
+		"local>pitolabs/renovate-config:automerge",
+		"local>pitolabs/renovate-config:security-only"
+	]
+}

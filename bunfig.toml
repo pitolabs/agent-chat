@@ -1,0 +1,7 @@
+# `bun add` writes exact versions ("2.6.4", not "^2.6.4"): the lockfile pins everything, and package.json says so too.
+[install]
+exact = true
+# Resolve only npm versions published at least 3 days ago, transitive ones included: a lockfile refresh (rm bun.lock &&
+# bun install) has no age gate of its own. Lockfile entries are never filtered (--frozen-lockfile is unaffected). Every
+# bun.lock needs this file next to it: Bun reads only the bunfig.toml where it runs.
+minimumReleaseAge = 259200

@@ -1,0 +1,97 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run (every run costs Actions minutes). Pushes to the default
+# branch each get their own group and all run.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0 (no version given: reads "packageManager": "bun@x.y.z")
+      - run: bun install --frozen-lockfile
+      - run: bun run format:check # biome ci: formatting, lint and imports, never writes
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+  e2e:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0 (no version given: reads "packageManager": "bun@x.y.z")
+      - run: bun install --frozen-lockfile
+      - run: bun x playwright install --with-deps chromium
+      - run: bun run test:e2e
+  base:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans every commit
+          persist-credentials: false
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          cache: false # tools are verified against mise.lock on every download; a restored cache is not
+          install: false # the next step installs, retried on a bad download
+      - name: mise install --locked (retried on a bad download)
+        run: |
+          for attempt in 1 2 3; do
+            mise install --locked && exit 0
+            echo "::warning::mise install --locked failed (attempt $attempt of 3)"
+            rm -rf "${MISE_DATA_DIR:-$HOME/.local/share/mise}/downloads"
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          exit 1
+      - run: mise run check:secrets
+      - run: mise run check:workflows
+        env:
+          GH_TOKEN: ${{ github.token }} # zizmor's online audits (known-vulnerable-actions, stale refs)
+      - run: mise run check:shell
+      - run: mise run check:vulns
+
+  privacy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every commit, not only the last one
+          persist-credentials: false
+          # A pull request's own commits, not the test merge GitHub makes for it: that one is authored with the
+          # opener's GitHub e-mail setting and never reaches main.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        with:
+          cache: false # tools are verified against mise.lock on every download; a restored cache is not
+          install: false # the next step installs, retried on a bad download (base-repo-standard's ci-base.yml says why)
+      - name: mise install --locked (retried on a bad download)
+        run: |
+          for attempt in 1 2 3; do
+            mise install --locked && exit 0
+            echo "::warning::mise install --locked failed (attempt $attempt of 3)"
+            rm -rf "${MISE_DATA_DIR:-$HOME/.local/share/mise}/downloads"
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          exit 1
+      - run: sh scripts/privacy-scan.sh --history
+        env:
+          # Repository secret: the blocklist's text (gh secret set PRIVACY_BLOCKLIST < ~/.config/privacy/blocklist.txt).
+          PRIVACY_BLOCKLIST_TEXT: ${{ secrets.PRIVACY_BLOCKLIST }}
+          # A pull request from a fork gets no secrets: scan it with gitleaks and the identity check only.
+          PRIVACY_BLOCKLIST_OPTIONAL: ${{ github.event.pull_request.head.repo.fork || false }}

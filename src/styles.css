@@ -1,0 +1,323 @@
+@import "./typeset.css";
+@source "./";
+@theme inline {
+	--color-destructive-text: var(--destructive-text, var(--color-destructive));
+}
+/* Tailwind preflight, limited to chat roots and their portals. */
+@layer base {
+	:where([data-agent-chat], [data-agent-chat] *),
+	:where([data-agent-chat], [data-agent-chat] *)::after,
+	:where([data-agent-chat], [data-agent-chat] *)::before,
+	:where([data-agent-chat], [data-agent-chat] *)::backdrop,
+	:where([data-agent-chat], [data-agent-chat] *)::file-selector-button {
+		box-sizing: border-box;
+		margin: 0;
+		padding: 0;
+		border: 0 solid;
+		@apply border-border;
+	}
+
+	:where([data-agent-chat]) {
+		line-height: 1.5;
+		-webkit-text-size-adjust: 100%;
+		tab-size: 4;
+		font-family: --theme(
+			--default-font-family,
+			-apple-system,
+			BlinkMacSystemFont,
+			"Segoe UI",
+			Roboto,
+			"Helvetica Neue",
+			"Noto Sans",
+			Arial,
+			sans-serif,
+			"Apple Color Emoji",
+			"Segoe UI Emoji",
+			"Segoe UI Symbol",
+			"Noto Color Emoji"
+		);
+		font-feature-settings: --theme(--default-font-feature-settings, normal);
+		font-variation-settings: --theme(--default-font-variation-settings, normal);
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	hr:where([data-agent-chat], [data-agent-chat] *) {
+		height: 0;
+		color: inherit;
+		border-top-width: 1px;
+	}
+
+	abbr:where([title]):where([data-agent-chat], [data-agent-chat] *) {
+		-webkit-text-decoration: underline dotted;
+		text-decoration: underline dotted;
+	}
+
+	h1:where([data-agent-chat], [data-agent-chat] *),
+	h2:where([data-agent-chat], [data-agent-chat] *),
+	h3:where([data-agent-chat], [data-agent-chat] *),
+	h4:where([data-agent-chat], [data-agent-chat] *),
+	h5:where([data-agent-chat], [data-agent-chat] *),
+	h6:where([data-agent-chat], [data-agent-chat] *) {
+		font-size: inherit;
+		font-weight: inherit;
+	}
+
+	a:where([data-agent-chat], [data-agent-chat] *) {
+		color: inherit;
+		-webkit-text-decoration: inherit;
+		text-decoration: inherit;
+	}
+
+	b:where([data-agent-chat], [data-agent-chat] *),
+	strong:where([data-agent-chat], [data-agent-chat] *) {
+		font-weight: bolder;
+	}
+
+	code:where([data-agent-chat], [data-agent-chat] *),
+	kbd:where([data-agent-chat], [data-agent-chat] *),
+	samp:where([data-agent-chat], [data-agent-chat] *),
+	pre:where([data-agent-chat], [data-agent-chat] *) {
+		font-family: --theme(
+			--default-mono-font-family,
+			ui-monospace,
+			SFMono-Regular,
+			Menlo,
+			Monaco,
+			Consolas,
+			"Liberation Mono",
+			"Courier New",
+			monospace
+		);
+		font-feature-settings: --theme(--default-mono-font-feature-settings, normal);
+		font-variation-settings: --theme(--default-mono-font-variation-settings, normal);
+		font-size: 1em;
+	}
+
+	small:where([data-agent-chat], [data-agent-chat] *) {
+		font-size: 80%;
+	}
+
+	sub:where([data-agent-chat], [data-agent-chat] *),
+	sup:where([data-agent-chat], [data-agent-chat] *) {
+		font-size: 75%;
+		line-height: 0;
+		position: relative;
+		vertical-align: baseline;
+	}
+
+	sub:where([data-agent-chat], [data-agent-chat] *) {
+		bottom: -0.25em;
+	}
+
+	sup:where([data-agent-chat], [data-agent-chat] *) {
+		top: -0.5em;
+	}
+
+	table:where([data-agent-chat], [data-agent-chat] *) {
+		text-indent: 0;
+		border-color: inherit;
+		border-collapse: collapse;
+	}
+
+	:-moz-focusring:where(:not(iframe)):where([data-agent-chat], [data-agent-chat] *) {
+		outline: auto;
+	}
+
+	progress:where([data-agent-chat], [data-agent-chat] *) {
+		vertical-align: baseline;
+	}
+
+	summary:where([data-agent-chat], [data-agent-chat] *) {
+		display: list-item;
+	}
+
+	ol:where([data-agent-chat], [data-agent-chat] *),
+	ul:where([data-agent-chat], [data-agent-chat] *),
+	menu:where([data-agent-chat], [data-agent-chat] *) {
+		list-style: none;
+	}
+
+	img:where([data-agent-chat], [data-agent-chat] *),
+	svg:where([data-agent-chat], [data-agent-chat] *),
+	video:where([data-agent-chat], [data-agent-chat] *),
+	canvas:where([data-agent-chat], [data-agent-chat] *),
+	audio:where([data-agent-chat], [data-agent-chat] *),
+	iframe:where([data-agent-chat], [data-agent-chat] *),
+	embed:where([data-agent-chat], [data-agent-chat] *),
+	object:where([data-agent-chat], [data-agent-chat] *) {
+		display: block;
+		vertical-align: middle;
+	}
+
+	img:where([data-agent-chat], [data-agent-chat] *),
+	video:where([data-agent-chat], [data-agent-chat] *) {
+		max-width: 100%;
+		height: auto;
+	}
+
+	button:where([data-agent-chat], [data-agent-chat] *),
+	input:where([data-agent-chat], [data-agent-chat] *),
+	select:where([data-agent-chat], [data-agent-chat] *),
+	optgroup:where([data-agent-chat], [data-agent-chat] *),
+	textarea:where([data-agent-chat], [data-agent-chat] *),
+	:where([data-agent-chat], [data-agent-chat] *)::file-selector-button {
+		font: inherit;
+		font-feature-settings: inherit;
+		font-variation-settings: inherit;
+		letter-spacing: inherit;
+		color: inherit;
+		border-radius: 0;
+		background-color: transparent;
+		opacity: 1;
+	}
+
+	:where(select:is([multiple], [size])) optgroup:where([data-agent-chat], [data-agent-chat] *) {
+		font-weight: bolder;
+	}
+
+	:where(select:is([multiple], [size])) optgroup option:where([data-agent-chat], [data-agent-chat] *) {
+		padding-inline-start: 20px;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::file-selector-button {
+		margin-inline-end: 4px;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::placeholder {
+		opacity: 1;
+	}
+
+	@supports (not (-webkit-appearance: -apple-pay-button)) or (contain-intrinsic-size: 1px) {
+		:where([data-agent-chat], [data-agent-chat] *)::placeholder {
+			color: color-mix(in oklab, currentcolor 50%, transparent);
+		}
+	}
+
+	textarea:where([data-agent-chat], [data-agent-chat] *) {
+		resize: vertical;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-search-decoration {
+		-webkit-appearance: none;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-date-and-time-value {
+		min-height: 1lh;
+		text-align: inherit;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit {
+		display: inline-flex;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-fields-wrapper {
+		padding: 0;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-year-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-month-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-day-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-hour-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-minute-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-second-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-millisecond-field,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-datetime-edit-meridiem-field {
+		padding-block: 0;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-calendar-picker-indicator {
+		line-height: 1;
+	}
+
+	:-moz-ui-invalid:where([data-agent-chat], [data-agent-chat] *) {
+		box-shadow: none;
+	}
+
+	button:where([data-agent-chat], [data-agent-chat] *),
+	input:where([type="button"], [type="reset"], [type="submit"]):where([data-agent-chat], [data-agent-chat] *),
+	:where([data-agent-chat], [data-agent-chat] *)::file-selector-button {
+		appearance: button;
+	}
+
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-inner-spin-button,
+	:where([data-agent-chat], [data-agent-chat] *)::-webkit-outer-spin-button {
+		height: auto;
+	}
+
+	[hidden]:where(:not([hidden="until-found"])):where([data-agent-chat], [data-agent-chat] *) {
+		/* biome-ignore lint/complexity/noImportantStyles: native hidden must win over utility display */
+		display: none !important;
+	}
+}
+.typeset-docs {
+	--typeset-font-body: var(--font-sans);
+	--typeset-font-heading: var(--font-sans);
+	--typeset-font-mono: var(--font-mono);
+	--typeset-size: 15px;
+	--typeset-leading: 1.75;
+	--typeset-flow: 1.25em;
+}
+
+/*
+ * A table with many columns (see rehypeStackableTables) is shown as one card per row where it cannot fit: each cell
+ * prints its column's heading (data-label) before its value, and the header row stays for assistive technology only.
+ * "narrow" tables stack below 40rem of reply width, "always" ones (8+ columns) at every width.
+ */
+@utility stacked-table {
+	display: block;
+	border-block-end: 0;
+
+	& thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	& tbody {
+		display: block;
+	}
+
+	& tr {
+		display: block;
+		margin-block-start: 0.75em;
+		padding: 0.25em 0.9em;
+		border: 1px solid var(--typeset-rule);
+		border-radius: 0.9rem;
+	}
+
+	& td {
+		display: grid;
+		grid-template-columns: minmax(5.5rem, 36%) minmax(0, 1fr);
+		gap: 0.75em;
+		padding: 0.45em 0;
+		border-block-start: 0;
+		/* A column aligned to the right (a total) reads as a plain label and value in a card. remark-gfm puts the
+		   alignment in the cell's style attribute, which only !important overrides. */
+		/* biome-ignore lint/complexity/noImportantStyles: overrides an inline style */
+		text-align: start !important;
+		overflow-wrap: anywhere;
+	}
+
+	& td + td {
+		border-block-start: 1px solid var(--typeset-rule);
+	}
+
+	& td::before {
+		content: attr(data-label);
+		color: var(--typeset-muted);
+		font-size: 0.85em;
+	}
+}
+
+@container (max-width: 40rem) {
+	.typeset table[data-stack] {
+		@apply stacked-table;
+	}
+}
+
+.typeset table[data-stack="always"] {
+	@apply stacked-table;
+}

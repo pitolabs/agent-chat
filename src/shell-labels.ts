@@ -1,0 +1,31 @@
+/** The words of the shell, its skeleton and the unavailable notice. */
+export function shellLabels(name: string) {
+	return {
+		openConversations: "Conversas",
+		historyLabel: "Histórico de conversas",
+		newChat: "Nova conversa",
+		runningYours: `${name} está trabalhando na sua conversa.`,
+		runningOther: (by: string) => `${name} está atendendo ${by} agora.`,
+		historyUnavailable: "Histórico indisponível.",
+		retry: "Tentar de novo",
+		loadingConversations: "Carregando conversas",
+		noConversations: "Suas conversas aparecem aqui.",
+		groupToday: "Hoje",
+		groupYesterday: "Ontem",
+		groupLastWeek: "Últimos 7 dias",
+		groupOlder: "Mais antigas",
+		untitledConversation: "Conversa sem título",
+		threadOptions: (title: string) => `Opções: ${title}`,
+		delete: "Excluir",
+		deleteTitle: "Excluir esta conversa?",
+		deleteDescription: "Esta ação não pode ser desfeita.",
+		cancel: "Cancelar",
+		deleteBusy: "A conversa ainda está em andamento. Tente de novo em instantes.",
+		deleteFailed: "Não foi possível excluir a conversa.",
+		toggleTheme: "Alternar tema",
+		signOut: "Sair",
+		signOutFailed: "Não foi possível sair.",
+		loadingConversation: "Carregando conversa",
+		unavailable: `${name} está fora do ar. Tente de novo em instantes.`,
+	};
+}
