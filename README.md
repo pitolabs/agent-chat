@@ -1,5 +1,5 @@
 <p align="center"><img src="https://raw.githubusercontent.com/pitolabs/agent-chat/main/docs/hero.svg" alt="Agent Chat: from a draft to a streamed answer" width="960"></p>
-<p align="center"><a href="https://github.com/pitolabs/agent-chat/actions/workflows/ci.yml"><img src="https://github.com/pitolabs/agent-chat/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT"></a></p>
+<p align="center"><a href="https://www.npmjs.com/package/@pitolabs/agent-chat"><img src="https://img.shields.io/npm/v/@pitolabs/agent-chat" alt="npm version"></a> <a href="https://github.com/pitolabs/agent-chat/actions/workflows/publish.yml"><img src="https://github.com/pitolabs/agent-chat/actions/workflows/publish.yml/badge.svg" alt="CI and release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT"></a></p>
 
 # 👋 Welcome to Agent Chat
 
@@ -20,7 +20,7 @@ The package runs in the browser. It needs no router, database or model key. A mi
 
 ## 🚀 Quick start
 
-Build from a checkout with `bun install --frozen-lockfile && bun run build && bun pm pack`. Until the first registry release, use `bun add ./pitolabs-agent-chat-0.1.0.tgz` or `npm install ./pitolabs-agent-chat-0.1.0.tgz` in a React 19 app with `ai` 7 and `@ai-sdk/react` 4.
+In a React 19 app with `ai` 7 and `@ai-sdk/react` 4, run `bun add @pitolabs/agent-chat` or `npm install @pitolabs/agent-chat`.
 
 ```tsx
 "use client";
@@ -60,3 +60,5 @@ Labels default to Brazilian Portuguese; override `labels` and `locale` for your 
 ## 🤝 About
 
 Pito Labs built Agent Chat to share one conversation UI across React apps. It's MIT licensed; issues and contributions are welcome.
+
+Open a pull request. Each green push to `main` triggers a release. Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:` for a minor version, `!` or a `BREAKING CHANGE:` footer for a major, anything else (even docs) for a patch. The largest change since the last tag wins. Don't bump `package.json` or create a release by hand.
