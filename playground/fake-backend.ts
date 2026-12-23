@@ -18,6 +18,7 @@ const MAX_BODY = 32 * 1024 * 1024;
 
 interface Thread {
 	id: string;
+	archived?: boolean;
 	title: string;
 	updatedAt: Date;
 	messages: UIMessage[];
@@ -247,7 +248,7 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 		if (req.method === "GET" && path === "/threads") {
 			const mine = [...threads.values()]
 				.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-				.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt.toISOString() }));
+				.map((t) => ({ id: t.id, title: t.title, archived: t.archived, updatedAt: t.updatedAt.toISOString() }));
 			const running = current ? { by: name, thread: current.thread, run: current.run } : null;
 			return json({ threads: mine, running });
 		}
@@ -337,6 +338,14 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 					return json({ stopped: true });
 				}
 				return json({ stopped: false });
+			}
+			if (req.method === "PATCH" && !action) {
+				if (running) return fail("busy", 409, { by: name });
+				const { title, archived } = await req.json();
+				if (typeof title === "string" && title.trim() && title.length <= 80) thread.title = title.trim();
+				else if (typeof archived === "boolean") thread.archived = archived;
+				else return fail("invalid", 400);
+				return json({ updated: true });
 			}
 			if (req.method === "DELETE" && !action) {
 				if (running) return fail("busy", 409, { by: name });

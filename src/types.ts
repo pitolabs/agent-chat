@@ -7,6 +7,7 @@ export interface ThreadSummary {
 	id: string;
 	title: string;
 	updatedAt: string;
+	archived?: boolean;
 }
 
 /** Who is using the agent right now: `thread` is set only when it is the caller's own conversation. */
@@ -38,6 +39,7 @@ export interface ChatBackend {
 	/** False if that run is no longer the one running. */
 	stop?(thread: string, run: string): Promise<boolean>;
 	threads?(): Promise<ThreadList>;
+	update?(thread: string, change: { title: string } | { archived: boolean }): Promise<"updated" | "busy">;
 	remove?(thread: string): Promise<"deleted" | "busy">;
 	/** One attempt. Reject on network failure; codes: busy, unavailable, timeout, too_large, unreadable. */
 	transcribe?(audio: Blob, signal: AbortSignal): Promise<{ text: string } | { error: string }>;
@@ -105,8 +107,15 @@ export interface ChatProps {
 export interface ChatShellProps {
 	user?: { name: string; image?: string | null };
 	activeThread?: string | null;
-	hrefOf(thread: string): string;
-	newChatHref: string;
+	/** Use links for routed conversations or callbacks for an in-place switch. */
+	hrefOf?(thread: string): string;
+	newChatHref?: string;
+	onPick?: (thread: string) => void;
+	brand?: ReactNode;
+	navigation?: { label?: string; items: { label: string; href: string; icon: ReactNode; active?: boolean }[] }[];
+	footer?: ReactNode;
+	/** Show the active thread's title and menu in the header, falling back to this title before the first save. */
+	fallbackTitle?: string;
 	Link?: ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }>;
 	onNewChat?: () => void;
 	onDeleted?: (thread: string) => void;

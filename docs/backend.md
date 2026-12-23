@@ -22,7 +22,11 @@ Return the AI SDK UI message stream with HTTP 200. This **accepts** the turn, be
 
 ## Sidebar
 
-`GET /threads` returns `{ threads: [{ id, title, updatedAt }], running: null | { by, thread } }` with ISO dates, newest first. Return `thread: null` when the viewer cannot open the running conversation. `DELETE /threads/{id}` returns a success status or 409 while busy. Omitting `remove` hides deletion.
+`GET /threads` returns `{ threads: [{ id, title, updatedAt, archived? }], running: null | { by, thread } }` with ISO dates, newest first. Include archived conversations with `archived: true`. Return `thread: null` when the viewer cannot open the running conversation.
+
+`PATCH /threads/{id}` takes either `{"title":"New title"}` (1–80 characters after trimming) or `{"archived":true}` (`false` restores). `DELETE /threads/{id}` deletes a conversation after confirmation. Return a success status or 409 while busy for both. With a custom backend, omit `update` or `remove` to hide the corresponding actions.
+
+`ChatShell` searches titles including archived conversations (Ctrl/⌘ K). Pass `hrefOf` and `newChatHref` for links, or `onPick` and `onNewChat` for in-place navigation. Use `brand`, `navigation` and `footer` for app-specific controls, `fallbackTitle` for the current conversation menu in the header, and `onDeleted` to leave a deleted conversation.
 
 ## Dictation
 

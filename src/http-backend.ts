@@ -65,6 +65,16 @@ export function httpBackend({
 			});
 			return answer.stopped === true;
 		},
+		async update(thread, change) {
+			const response = await request(threadPath(thread), {
+				method: "PATCH",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(change),
+			});
+			if (response.status === 409) return "busy";
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			return "updated";
+		},
 		async remove(thread) {
 			const response = await request(threadPath(thread), { method: "DELETE" });
 			if (response.status === 409) return "busy";
