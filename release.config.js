@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { generateNotes } from "@semantic-release/release-notes-generator";
 
 const preset = "conventionalcommits";
 
@@ -9,11 +9,22 @@ export default {
 			"@semantic-release/commit-analyzer",
 			{
 				preset,
-				releaseRules: [{ breaking: true, release: "major" }, { type: "feat", release: "minor" }, { release: "patch" }],
 			},
 		],
+		// The analyzer filters reverts and skip markers. Every untagged main push still gets at least a patch.
+		{
+			analyzeCommits(_, { lastRelease, env }) {
+				return lastRelease.gitHead === env.GITHUB_SHA ? null : "patch";
+			},
+		},
 		[
-			"@semantic-release/release-notes-generator",
+			{
+				generateNotes(config, context) {
+					// Git history is local to the checked push, but links in the notes are public.
+					context.options.repositoryUrl = `https://github.com/${context.env.GITHUB_REPOSITORY}`;
+					return generateNotes(config, context);
+				},
+			},
 			{
 				preset,
 				presetConfig: {
@@ -30,13 +41,5 @@ export default {
 				},
 			},
 		],
-		{
-			// Use the pinned Node distribution's npm. Publish before tagging so an OIDC failure is retryable.
-			prepare(_, { nextRelease: { version } }) {
-				execFileSync("npm", ["version", version, "--no-git-tag-version", "--ignore-scripts"], { stdio: "inherit" });
-				execFileSync("npm", ["publish", "--ignore-scripts", "--provenance"], { stdio: "inherit" });
-			},
-		},
-		["@semantic-release/github", { successCommentCondition: false, failCommentCondition: false }],
 	],
 };
