@@ -353,7 +353,7 @@ export function Chat({
 	return (
 		<div
 			data-agent-chat=""
-			className={cn("flex min-h-0 min-w-0 flex-1 flex-col font-sans text-foreground", classNames?.root)}
+			className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col font-sans text-foreground", classNames?.root)}
 		>
 			<div ref={root} className="flex min-h-0 flex-1 flex-col">
 				{/* A row of its own above the messages (never over them, never in the composer's tray). */}

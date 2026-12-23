@@ -3,6 +3,12 @@
 @theme inline {
 	--color-destructive-text: var(--destructive-text, var(--color-destructive));
 }
+@keyframes agent-chat-float {
+	50% {
+		transform: translateY(-0.375rem);
+	}
+}
+
 /* Tailwind preflight, limited to chat roots and their portals. */
 @layer base {
 	:where([data-agent-chat], [data-agent-chat] *),

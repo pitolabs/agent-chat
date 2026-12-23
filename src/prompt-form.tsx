@@ -1,6 +1,20 @@
 "use client";
-import { ArrowUp, Camera, Check, ListPlus, Mic, Paperclip, Reply, Square, X, Zap } from "lucide-react";
-import { type FormEvent, type Ref, useEffect, useRef } from "react";
+import {
+	ArrowUp,
+	Camera,
+	Check,
+	FileText,
+	ImageIcon,
+	ListPlus,
+	Mic,
+	Paperclip,
+	Reply,
+	Square,
+	Upload,
+	X,
+	Zap,
+} from "lucide-react";
+import { type FormEvent, type Ref, useEffect, useRef, useState } from "react";
 import { AttachmentChip } from "./attachment-chip.tsx";
 import { attachmentError } from "./attachments.ts";
 import { useAgentChat } from "./config.tsx";
@@ -26,6 +40,26 @@ const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 export interface Draft {
 	file: File;
 	url: string;
+}
+
+function FileDropHint({ label }: { label: string }) {
+	return (
+		<div className="pointer-events-none absolute inset-0 z-40 flex bg-background/80 p-3 backdrop-blur-xs motion-safe:animate-in motion-safe:fade-in sm:p-5">
+			<div className="flex flex-1 flex-col items-center justify-center gap-5 rounded-3xl border-2 border-dashed border-primary/60 bg-primary/5 p-4 text-center">
+				<div
+					aria-hidden
+					className="relative flex items-center justify-center text-primary motion-safe:animate-in motion-safe:zoom-in-75 motion-safe:duration-300"
+				>
+					<FileText className="absolute -left-9 size-14 -rotate-15 rounded-xl bg-card p-3 shadow-sm ring-1 ring-primary/15" />
+					<ImageIcon className="absolute -right-9 size-14 rotate-15 rounded-xl bg-card p-3 shadow-sm ring-1 ring-primary/15" />
+					<Upload className="relative size-16 rounded-2xl bg-primary p-4 text-primary-foreground shadow-lg motion-safe:animate-[agent-chat-float_1.8s_ease-in-out_infinite]" />
+				</div>
+				<p role="status" className="text-lg font-semibold tracking-tight text-balance sm:text-xl">
+					{label}
+				</p>
+			</div>
+		</div>
+	);
 }
 
 export function PromptForm({
@@ -67,6 +101,7 @@ export function PromptForm({
 	const enabled = !!(features.dictation && backend.transcribe);
 	const cameraTypes = attachments ? attachments.camera : undefined;
 	const camera = useRef<HTMLInputElement>(null);
+	const [draggingFiles, setDraggingFiles] = useState(false);
 	const latest = useRef(drafts);
 	latest.current = drafts;
 
@@ -121,10 +156,30 @@ export function PromptForm({
 				add(event.clipboardData.files);
 			}
 		}
+		// Entering a child fires dragenter before the previous target's dragleave.
+		let depth = 0;
+		let expiry: number | undefined;
 		function drag(event: DragEvent) {
-			if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+			if (!event.dataTransfer?.types.includes("Files")) return;
+			event.preventDefault();
+			if (disabled) return;
+			if (!depth) setDraggingFiles(true);
+			if (event.type === "dragenter") depth++;
+			// An external drag can be cancelled without a final dragleave or dragend.
+			// While it is still over the window the browser keeps sending dragover.
+			window.clearTimeout(expiry);
+			expiry = window.setTimeout(resetDrag, 1200);
+		}
+		function resetDrag() {
+			window.clearTimeout(expiry);
+			depth = 0;
+			setDraggingFiles(false);
+		}
+		function leave() {
+			if (--depth <= 0) resetDrag();
 		}
 		function drop(event: DragEvent) {
+			resetDrag();
 			if (event.dataTransfer?.files.length) {
 				event.preventDefault();
 				add(event.dataTransfer.files);
@@ -138,13 +193,22 @@ export function PromptForm({
 		const inputs = document.querySelectorAll<HTMLInputElement>("[data-agent-chat-picker]");
 		for (const control of inputs) control.addEventListener("change", change);
 		window.addEventListener("paste", paste);
+		window.addEventListener("dragenter", drag);
 		window.addEventListener("dragover", drag);
+		window.addEventListener("dragleave", leave);
+		window.addEventListener("dragend", resetDrag);
+		window.addEventListener("blur", resetDrag);
 		window.addEventListener("drop", drop);
 		return () => {
 			for (const control of inputs) control.removeEventListener("change", change);
 			window.removeEventListener("paste", paste);
+			window.removeEventListener("dragenter", drag);
 			window.removeEventListener("dragover", drag);
+			window.removeEventListener("dragleave", leave);
+			window.removeEventListener("dragend", resetDrag);
+			window.removeEventListener("blur", resetDrag);
 			window.removeEventListener("drop", drop);
+			resetDrag();
 		};
 	}, [disabled, setDrafts, attachments, labels, notify]);
 
@@ -160,6 +224,7 @@ export function PromptForm({
 
 	return (
 		<form onSubmit={submit}>
+			{attachments && !disabled && draggingFiles && <FileDropHint label={labels.dropFiles} />}
 			{attachments && (
 				<input data-agent-chat-picker hidden type="file" accept={attachments.accept} multiple ref={picker} />
 			)}

@@ -130,6 +130,47 @@ test("rename, find an archived title without accents, restore and cancel deletio
 	await page.getByRole("link", { name: "Reunião mensal" }).click();
 	await expect(page.getByText("Entendi o que você pediu.")).toBeVisible();
 });
+test("only file drags show the hint, across targets until exit or drop", async ({ page }) => {
+	await page.goto("/plain/");
+	const heading = page.getByRole("heading", { name: "Como posso ajudar?" });
+	const hint = page.getByText("Solte os arquivos para anexar");
+	const text = await page.evaluateHandle(() => {
+		const data = new DataTransfer();
+		data.setData("text/plain", "texto");
+		return data;
+	});
+	await heading.dispatchEvent("dragenter", { dataTransfer: text });
+	await heading.dispatchEvent("dragover", { dataTransfer: text });
+	await expect(hint).toBeHidden();
+	await heading.dispatchEvent("dragleave", { dataTransfer: text });
+
+	const dataTransfer = await page.evaluateHandle(() => {
+		const data = new DataTransfer();
+		data.items.add(new File(["%PDF-1.4"], "recibo.pdf", { type: "application/pdf" }));
+		return data;
+	});
+	await heading.dispatchEvent("dragenter", { dataTransfer });
+	await expect(hint).toBeVisible();
+	await composer(page).dispatchEvent("dragenter", { dataTransfer });
+	await heading.dispatchEvent("dragleave", { dataTransfer });
+	await expect(hint).toBeVisible();
+	await composer(page).dispatchEvent("dragleave", { dataTransfer });
+	await expect(hint).toBeHidden();
+	await expect(page.getByTestId("draft-attachments")).toHaveCount(0);
+
+	// Cancelling a drag from outside the browser can just stop the events.
+	await heading.dispatchEvent("dragenter", { dataTransfer });
+	await expect(hint).toBeVisible();
+	await expect(hint).toBeHidden();
+
+	await heading.dispatchEvent("dragenter", { dataTransfer });
+	await heading.dispatchEvent("dragover", { dataTransfer });
+	await expect(hint).toBeVisible();
+	await heading.dispatchEvent("drop", { dataTransfer });
+	await expect(hint).toBeHidden();
+	await expect(page.getByRole("button", { name: "Remover recibo.pdf" })).toBeVisible();
+});
+
 test("a nota with a PNG and a PDF: chips, three tool lines, the confirmation; history; delete", async ({ page }) => {
 	await page.goto("/plain/");
 	await attach(page, [
