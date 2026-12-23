@@ -19,7 +19,9 @@ link.rel = "stylesheet";
 link.href = `/${variant}.css`;
 document.head.append(link);
 const agent = { name: "Assistente", Mark: MessagesSquare };
-const full = httpBackend({ base: "/api/full" });
+const full = httpBackend({ base: "/api/full", questions: true });
+// The queue is off unless asked for (/plain/?queue): it changes what the composer does while an answer streams.
+const queue = new URLSearchParams(location.search).has("queue");
 const { transport, failure } = httpBackend({ base: "/api/minimal" });
 const user = { name: "Dev" };
 const newThread = () => `app-${crypto.randomUUID()}`;
@@ -38,7 +40,7 @@ const toolNames: Record<string, string> = {
 const plain: AgentChatConfig = {
 	agent,
 	backend: full,
-	features: { dictation: true },
+	features: { dictation: true, questions: true, queue },
 	labels: { disclaimer: "Confira as informações importantes antes de usar." },
 	suggestions: [
 		{

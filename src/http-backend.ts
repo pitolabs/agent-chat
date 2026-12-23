@@ -4,11 +4,22 @@ import type { ChatBackend, HttpBackendOptions } from "./types.ts";
 function title(text: string) {
 	return Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 60).join("") || "Arquivos enviados";
 }
+
+/** What a POST carries, besides the conversation id, to answer or skip a question; undefined without a run ID. */
+export function questionContinuation(body: Record<string, unknown> | undefined) {
+	if (typeof body?.runId !== "string") return undefined;
+	const { runId, toolCallId, skip } = body;
+	if (skip === true) return { runId, toolCallId, skip };
+	const { selected, text } = (body.answer ?? {}) as Record<string, unknown>;
+	return { runId, toolCallId, answer: { selected, text } };
+}
+
 export function httpBackend({
 	base,
 	fetch: request = (path, init) => fetch(path, { ...init, cache: "no-store" }),
 	runHeader = "x-agent-chat-run",
 	titleOf = title,
+	questions,
 }: HttpBackendOptions): Required<ChatBackend> {
 	const threadPath = (id: string) => `${base}/threads/${encodeURIComponent(id)}`;
 	async function json(path: string, init?: RequestInit) {
@@ -20,24 +31,29 @@ export function httpBackend({
 		transport: (admitted) =>
 			new DefaultChatTransport<UIMessage>({
 				api: `${base}/chat`,
+				headers: questions ? { "x-agent-questions": "1" } : undefined,
 				fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const response = await request(String(input), init);
 					if (response.ok) admitted(response.headers.get(runHeader));
 					return response;
 				}) as typeof fetch,
-				prepareSendMessagesRequest: ({ messages, id }) => ({
-					body: {
-						id,
-						messages: messages.slice(-1),
-						...(messages.length === 1
-							? {
-									title: titleOf(
-										messages[0].parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" "),
-									),
-								}
-							: {}),
-					},
-				}),
+				prepareSendMessagesRequest: ({ messages, id, body }) => {
+					const continuation = questions ? questionContinuation(body) : undefined;
+					if (continuation) return { body: { id, ...continuation } };
+					return {
+						body: {
+							id,
+							messages: messages.slice(-1),
+							...(messages.length === 1
+								? {
+										title: titleOf(
+											messages[0].parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(" "),
+										),
+									}
+								: {}),
+						},
+					};
+				},
 			}),
 		failure(error) {
 			if (APICallError.isInstance(error)) {

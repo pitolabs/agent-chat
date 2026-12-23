@@ -10,6 +10,7 @@ import { useAgentChat } from "./config.tsx";
 import type { Labels } from "./labels.ts";
 import { cn } from "./lib/utils.ts";
 import { type Draft, PromptForm } from "./prompt-form.tsx";
+import { useQuestions } from "./questions.tsx";
 import { LimitNotice, type Queued, QueueList } from "./queue.tsx";
 import { quoteOf, withQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
@@ -112,8 +113,21 @@ export function Chat({
 	const room = limit
 		? limit.max - messages.reduce((n, m) => n + Number(m.role === "user"), 0) - queue.length
 		: Infinity;
-	const blocked = waiting || reading || holding || stopping;
-	const failure = error ? backend.failure(error) : undefined;
+	const questions = useQuestions({
+		enabled: !!features.questions,
+		messages,
+		active,
+		sendMessage,
+		setMessages,
+		clearError,
+		labels,
+		reload: backend.history?.bind(backend, id),
+	});
+	const blocked = waiting || reading || holding || stopping || questions.blocked;
+	useEffect(() => {
+		if (questions.pending) setRetryTurn(undefined);
+	}, [questions.pending]);
+	const failure = error && !questions.blocked ? backend.failure(error) : undefined;
 	let lastUser: string | undefined;
 	for (let i = messages.length - 1; i >= 0; i--)
 		if (messages[i].role === "user") {
@@ -290,6 +304,7 @@ export function Chat({
 	}
 	const firstSent = useRef(false);
 	useEffect(() => {
+		if (questions.blocked) firstSent.current = true;
 		if (firstMessage && !firstSent.current && room > 0) {
 			firstSent.current = true;
 			void submit(firstMessage, [], false);
@@ -387,7 +402,7 @@ export function Chat({
 							</EmptyHeader>
 							{!!suggestions?.length && (
 								<EmptyContent className="max-w-xl">
-									<Suggestions onSelect={suggest} disabled={waiting || reading || holding || active || stopping} />
+									<Suggestions onSelect={suggest} disabled={blocked || active} />
 								</EmptyContent>
 							)}
 						</Empty>
@@ -408,6 +423,7 @@ export function Chat({
 											<ChatMessage
 												onQuote={features.quote ? quoteIt : undefined}
 												message={message}
+												questions={questions.cards(message.id)}
 												isStreaming={active && messages.at(-1)?.id === message.id}
 											/>
 											{message.id === stoppedId && (
@@ -443,6 +459,12 @@ export function Chat({
 					classNames?.tray,
 				)}
 			>
+				{questions.notice && (
+					<Alert role="alert">
+						<AlertTitle>{questions.notice}</AlertTitle>
+						{questions.failed && <Button onClick={questions.reload}>{labels.reload}</Button>}
+					</Alert>
+				)}
 				{failure && (
 					<Alert variant="destructive">
 						<CircleAlert />
@@ -467,7 +489,8 @@ export function Chat({
 				{queue.length > 0 && (
 					<QueueList
 						items={queue}
-						paused={paused || !!error}
+						paused={paused || !!error || questions.blocked}
+						blocked={questions.blocked}
 						onResume={() => {
 							clearError();
 							setPaused(false);
@@ -485,7 +508,7 @@ export function Chat({
 						}}
 					/>
 				)}
-				{room <= 0 ? (
+				{room <= 0 && !questions.blocked ? (
 					<>
 						<LimitNotice thread={id} disabled={active || blocked || !!queue.length} />
 						{active && (
@@ -505,7 +528,9 @@ export function Chat({
 					<PromptForm
 						quote={quote}
 						onClearQuote={() => setQuote(undefined)}
-						onSendNow={active && features.queue ? (text, files) => take(text, files, true) : undefined}
+						onSendNow={
+							active && features.queue && !questions.blocked ? (text, files) => take(text, files, true) : undefined
+						}
 						input={input}
 						setInput={setInput}
 						drafts={drafts}

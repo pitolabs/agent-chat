@@ -7,16 +7,58 @@
 //   "trabalhando" -> a tool call that starts (web_open) and never finishes until stopped;
 //   "aba fechada" -> web_open for 3 s, then an answer: a turn that ends by itself, read or not;
 //   anything else -> two sentences.
+// Questions, only on the full backend and for a POST with "X-Agent-Questions: 1" (without it: "anything else"):
+//   "entrevista" -> a single choice, then a multiple choice, then "Anotado: <answer> · <answer>." ("sem resposta" for a
+//   skipped one); with "devagar" the first question takes 3 s; "pergunta aberta" -> one question without options.
 // Contract of the run id: /chat answers with the header x-agent-chat-run (a uuid naming that turn), the history and the
 // thread list carry it for the person's own running turn, and POST /threads/:id/stop needs {"run": "<uuid>"} (400
 // without) and answers {"stopped":true} only while that run is the one running in that thread.
 // The history of a thread whose title holds "carregando" is answered after 2.5 s (for tests of the loading state).
-import { createUIMessageStream, createUIMessageStreamResponse, readUIMessageStream, type UIMessage } from "ai";
+import {
+	createUIMessageStream,
+	createUIMessageStreamResponse,
+	readUIMessageStream,
+	type UIMessage,
+	type UIMessageChunk,
+} from "ai";
 
 const THREAD_ID = /^app-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_BODY = 32 * 1024 * 1024;
 
+interface Question {
+	question: string;
+	options?: { label: string; description?: string; recommended?: boolean }[];
+	selectionMode?: "single_select" | "multi_select";
+}
+
+const INTERVIEW: Question[] = [
+	{
+		question: "Qual é o objetivo principal?",
+		selectionMode: "single_select",
+		options: [
+			{ label: "Reduzir custos", description: "Cortar despesas recorrentes sem piorar o serviço" },
+			{ label: "Aumentar receita", description: "Vender mais para quem já compra", recommended: true },
+		],
+	},
+	{
+		question: "Quais áreas entram no plano?",
+		selectionMode: "multi_select",
+		options: [{ label: "Compras", recommended: true }, { label: "Vendas" }, { label: "Estoque" }],
+	},
+];
+const OPEN_QUESTION: Question[] = [{ question: "O que mais devemos considerar?" }];
+
+/** A run suspended on a question: the assistant message it is writing and what was answered so far. */
+interface Pending {
+	runId: string;
+	toolCallId: string;
+	message: UIMessage;
+	questions: Question[];
+	answers: string[];
+}
+
 interface Thread {
+	pending?: Pending;
 	id: string;
 	archived?: boolean;
 	title: string;
@@ -50,6 +92,18 @@ function textOf(message: UIMessage): string {
 function fileSize(url: string): number {
 	const comma = url.indexOf(",");
 	return comma < 0 ? 0 : Buffer.from(url.slice(comma + 1), "base64").byteLength;
+}
+
+/** What the model reads for an answer the question allows; undefined for any other. */
+function answerOf({ options, selectionMode }: Question, answer: unknown): string | string[] | undefined {
+	if (!answer || typeof answer !== "object") return;
+	const { selected = [], text, ...rest } = answer as { selected?: unknown; text?: unknown };
+	if (Object.keys(rest).length || !Array.isArray(selected) || new Set(selected).size !== selected.length) return;
+	if (!selected.every((label) => options?.some((option) => option.label === label))) return;
+	if (text !== undefined && (typeof text !== "string" || !text.trim())) return;
+	const values: string[] = text === undefined ? selected : [...selected, text.trim()];
+	if (selectionMode === "multi_select") return values.length ? values : undefined;
+	return values.length === 1 ? values[0] : undefined;
 }
 
 export function fakeBackend(minimal = false): (req: Request) => Promise<Response> {
@@ -236,6 +290,66 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 		});
 	}
 
+	/** Suspends the run on its next question, in the stored message and in the stream. */
+	function ask(pending: Pending, chunks: UIMessageChunk[]) {
+		const toolCallId = `call_${++counter}`;
+		const input = pending.questions[pending.answers.length];
+		const data = { runId: pending.runId, toolCallId, toolName: "ask_user", suspendPayload: input };
+		pending.toolCallId = toolCallId;
+		// Like a history rebuilt from memory: the stored data part has no id.
+		pending.message.parts.push(
+			{ type: "tool-ask_user", toolCallId, state: "input-available", input },
+			{ type: "data-tool-call-suspended", data },
+		);
+		chunks.push(
+			{ type: "tool-input-available", toolCallId, toolName: "ask_user", input },
+			{ type: "data-tool-call-suspended", id: toolCallId, data },
+		);
+	}
+
+	/** Takes the answer (none: skipped) and goes on to the next question or to the end of the run. */
+	function resume(thread: Thread, pending: Pending, answer?: string | string[]) {
+		const { toolCallId, message } = pending;
+		const output = answer === undefined ? { skipped: true } : { answer };
+		const chunks: UIMessageChunk[] = [];
+		message.parts = message.parts.map((part) => {
+			if (part.type === "tool-ask_user" && "toolCallId" in part && part.toolCallId === toolCallId)
+				return { ...part, state: "output-available", output } as UIMessage["parts"][number];
+			if (part.type !== "data-tool-call-suspended" || !("data" in part)) return part;
+			const data = part.data as { toolCallId: string };
+			if (data.toolCallId !== toolCallId) return part;
+			const resumed = { ...data, resumed: true };
+			chunks.push({ type: "data-tool-call-suspended", id: toolCallId, data: resumed });
+			return { ...part, data: resumed };
+		});
+		chunks.push({ type: "tool-output-available", toolCallId, output });
+		pending.answers.push(answer === undefined ? "sem resposta" : [answer].flat().join(", "));
+		if (pending.answers.length < pending.questions.length) ask(pending, chunks);
+		else {
+			const text = `Anotado: ${pending.answers.join(" · ")}.`;
+			const id = `t${++counter}`;
+			message.parts.push({ type: "text", text, state: "done" });
+			chunks.push({ type: "text-start", id }, { type: "text-delta", id, delta: text }, { type: "text-end", id });
+			thread.pending = undefined;
+		}
+		return chunks;
+	}
+
+	/** The stored message is already up to date: the stream only tells the browser. */
+	function replay(pending: Pending, chunks: UIMessageChunk[], wait: number, signal: AbortSignal) {
+		return createUIMessageStreamResponse({
+			stream: createUIMessageStream({
+				execute: async ({ writer }) => {
+					writer.write({ type: "start", messageId: pending.message.id });
+					await sleep(wait, signal);
+					for (const chunk of chunks) writer.write(chunk);
+					writer.write({ type: "finish", finishReason: "stop" });
+				},
+			}),
+			headers: { "x-agent-chat-run": pending.runId },
+		});
+	}
+
 	return async (req) => {
 		const url = new URL(req.url);
 		const path = url.pathname.replace(/^\/api\/(full|minimal)/, "");
@@ -255,11 +369,25 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 
 		if (req.method === "POST" && path === "/chat") {
 			if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY) return fail("too_large", 413);
-			let body: { id?: unknown; messages?: unknown; title?: unknown };
+			let body: Record<string, unknown>;
 			try {
 				body = await req.json();
 			} catch {
 				return fail("invalid", 400);
+			}
+			const questions = !minimal && req.headers.get("x-agent-questions") === "1";
+			if ("toolCallId" in body) {
+				const { id, runId, toolCallId, answer, skip, ...rest } = body;
+				const skipped = skip === true && answer === undefined;
+				if (!questions || Object.keys(rest).length || (!skipped && skip !== undefined)) return fail("invalid", 400);
+				const thread = threads.get(String(id));
+				const pending = thread?.pending;
+				if (!thread || !pending || pending.runId !== runId || pending.toolCallId !== toolCallId)
+					return fail("not_pending", 409);
+				const value = skipped ? undefined : answerOf(pending.questions[pending.answers.length], answer);
+				if (!skipped && value === undefined) return fail("invalid", 400);
+				thread.updatedAt = new Date();
+				return replay(pending, resume(thread, pending, value), delay, req.signal);
 			}
 			const messages = Array.isArray(body.messages) ? (body.messages as UIMessage[]) : [];
 			const last = messages.at(-1);
@@ -273,6 +401,7 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 				return fail("invalid", 400);
 			}
 			const existing = threads.get(body.id);
+			if (existing?.pending) return fail("pending_question", 409);
 			const text = textOf(last);
 			if (text.includes("ocupado") || (!minimal && current))
 				return fail("busy", 409, { by: current ? name : "Equipe" });
@@ -286,6 +415,27 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 			thread.messages.push(last);
 			thread.updatedAt = new Date();
 			threads.set(thread.id, thread);
+
+			const lower = text.toLowerCase();
+			const asked = lower.includes("entrevista")
+				? INTERVIEW
+				: lower.includes("pergunta aberta")
+					? OPEN_QUESTION
+					: undefined;
+			if (questions && asked) {
+				const pending: Pending = {
+					runId: crypto.randomUUID(),
+					toolCallId: "",
+					message: { id: `reply-${++counter}`, role: "assistant", parts: [] },
+					questions: asked,
+					answers: [],
+				};
+				const chunks: UIMessageChunk[] = [];
+				ask(pending, chunks);
+				thread.pending = pending;
+				thread.messages.push(pending.message);
+				return replay(pending, chunks, lower.includes("devagar") ? 3000 : delay, req.signal);
+			}
 
 			const controller = new AbortController();
 			const run = { thread: thread.id, run: crypto.randomUUID(), controller };

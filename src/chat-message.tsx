@@ -7,6 +7,7 @@ import { cn } from "./lib/utils.ts";
 import { MessageActions } from "./message-actions.tsx";
 import { TextPart } from "./parts/text-part.tsx";
 import { ToolPart } from "./parts/tool-part.tsx";
+import { isQuestionTool } from "./questions.tsx";
 import { splitQuote } from "./quote.ts";
 import { Bubble, BubbleContent } from "./ui/bubble.tsx";
 import { Message, MessageContent } from "./ui/message.tsx";
@@ -31,7 +32,9 @@ export function ChatMessage({
 	message,
 	isStreaming,
 	onQuote,
+	questions,
 }: {
+	questions?: React.ReactElement[];
 	message: UIMessage;
 	isStreaming: boolean;
 	/** With `features.quote`: "reply" under a message hands its text (without its own quote) here. */
@@ -76,11 +79,19 @@ export function ChatMessage({
 		);
 	}
 	// Consecutive tool parts share one Trace, consecutive text parts one text; a block's key is its first part's position.
-	type Block = { key: number; text: TextUIPart } | { key: number; tools: (ToolUIPart | DynamicToolUIPart)[] };
+	type Block =
+		| { card: ReactNode }
+		| { key: number; text: TextUIPart }
+		| { key: number; tools: (ToolUIPart | DynamicToolUIPart)[] };
 	const blocks: Block[] = [];
 	message.parts.forEach((part, position) => {
 		const last = blocks.at(-1);
 		if (isToolUIPart(part)) {
+			if (features.questions && isQuestionTool(part)) {
+				const card = questions?.find((item) => item.key === part.toolCallId);
+				if (card) blocks.push({ card });
+				return;
+			}
 			if (last && "tools" in last) last.tools.push(part);
 			else blocks.push({ key: position, tools: [part] });
 		} else if (part.type === "text" && part.text.trim()) {
@@ -88,7 +99,7 @@ export function ChatMessage({
 			else blocks.push({ key: position, text: part });
 		}
 	});
-	if (!blocks.length) return null;
+	if (!blocks.length && !questions?.length) return null;
 	const answer = blocks.flatMap((block) => ("text" in block ? [block.text.text] : [])).join("\n\n");
 	const extras = !isStreaming && answer ? messageExtras?.(message) : undefined;
 	return (
@@ -97,7 +108,9 @@ export function ChatMessage({
 			<MessageContent>
 				<p className="pt-1 text-sm font-semibold">{agent.name}</p>
 				{blocks.map((block) =>
-					"tools" in block ? (
+					"card" in block ? (
+						block.card
+					) : "tools" in block ? (
 						<Trace key={block.key}>
 							{block.tools.map((part) => (
 								<ToolPart key={part.toolCallId} part={part} streaming={isStreaming} />
@@ -107,6 +120,7 @@ export function ChatMessage({
 						<TextPart key={block.key} part={block.text} />
 					),
 				)}
+				{questions?.filter((card) => !blocks.some((block) => "card" in block && block.card === card))}
 				{!isStreaming && answer && (
 					<>
 						<MessageActions
