@@ -96,6 +96,40 @@ test("empty state, a streamed answer, and the thread in the list", async ({ page
 	await noSideScroll(page);
 });
 
+test("rename, find an archived title without accents, restore and cancel deletion", async ({ page }) => {
+	await page.goto("/plain/");
+	await send(page, "Resumo da semana");
+	await expect(page.getByText("Entendi o que você pediu.")).toBeVisible();
+	await openSidebar(page);
+	await page.getByRole("button", { name: "Opções: Resumo da semana" }).click();
+	await page.getByRole("menuitem", { name: "Renomear" }).click();
+	const title = page.getByRole("textbox", { name: "Renomear conversa" });
+	await title.fill("   ");
+	await expect(page.getByRole("button", { name: "Salvar" })).toBeDisabled();
+	await title.fill("Reunião mensal");
+	await title.press("Enter");
+	const options = page.getByRole("button", { name: "Opções: Reunião mensal" });
+	await options.click();
+	await page.getByRole("menuitem", { name: "Arquivar" }).click();
+	await expect(page.getByText("Arquivadas (1)")).toBeVisible();
+	await page.getByRole("link", { name: "Nova conversa" }).click();
+	await page.reload();
+	await expect(composer(page)).toBeVisible();
+	await page.keyboard.press("Control+k");
+	const search = page.getByRole("searchbox", { name: "Buscar conversas" });
+	await expect(search).toBeFocused();
+	await search.fill("outra");
+	await expect(page.getByText("Nenhuma conversa encontrada.")).toBeVisible();
+	await search.fill("REUNIAO");
+	await options.click();
+	await page.getByRole("menuitem", { name: "Desarquivar" }).click();
+	await expect(page.getByText("Arquivadas (1)")).toHaveCount(0);
+	await options.click();
+	await page.getByRole("menuitem", { name: "Excluir" }).click();
+	await page.getByRole("button", { name: "Cancelar" }).click();
+	await page.getByRole("link", { name: "Reunião mensal" }).click();
+	await expect(page.getByText("Entendi o que você pediu.")).toBeVisible();
+});
 test("a nota with a PNG and a PDF: chips, three tool lines, the confirmation; history; delete", async ({ page }) => {
 	await page.goto("/plain/");
 	await attach(page, [
