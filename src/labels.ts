@@ -43,6 +43,7 @@ function buildLabels(name: string) {
 		openFile: (file: string) => `Abrir ${file}`,
 		attachments: "Anexos",
 		attachFiles: "Anexar arquivos",
+		dropFiles: "Solte os arquivos para anexar",
 		takePhoto: "Tirar foto",
 		stopFailed: "Não foi possível parar a resposta.",
 		pollError: "A conexão caiu. Vamos tentar de novo.",
