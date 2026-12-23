@@ -138,6 +138,18 @@ test("retrying after an error sends the same text again", async ({ page }) => {
 	await expect(bubbles(page)).toHaveText(["erro"]);
 });
 
+test("retrying a refused suggestion never sends or clears the composer's text and file", async ({ page }) => {
+	await attach(page);
+	await composer(page).fill("rascunho privado");
+	await page.route(CHAT, (route) => route.fulfill({ status: 503 }), { times: 1 });
+	await page.locator('[data-suggestion="summary"]').click();
+	const parts = await sentParts(page, () => page.getByRole("button", { name: "Tentar de novo" }).click());
+	expect(parts).toEqual([{ type: "text", text: "Resuma este mês" }]);
+	await expect(page.getByText(ANSWER)).toBeVisible();
+	await expect(composer(page)).toHaveValue("rascunho privado");
+	await expect(page.getByRole("button", { name: `Remover ${NOTE.name}` })).toBeVisible();
+});
+
 test("a text file is sent as text, with times, the host's extras and its link target", async ({ page }) => {
 	await attach(page);
 	await composer(page).fill("link");

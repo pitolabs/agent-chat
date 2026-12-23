@@ -179,6 +179,7 @@ function Embedded() {
 	const config: AgentChatConfig = {
 		agent,
 		backend: { transport, failure },
+		suggestions: [{ id: "summary", title: "Resumo do mês", action: { send: "Resuma este mês" } }],
 		features: { queue: true, quote: true, retry: true, timestamps: true },
 		limit: { max: 6, onContinue: async () => setNotice("Conversa continuada") },
 		messageExtras: () => ({ below: <span>Avaliar resposta</span> }),

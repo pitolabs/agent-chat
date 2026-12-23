@@ -73,7 +73,7 @@ export function Chat({
 	const [paused, setPaused] = useState(false);
 	const latestQueue = useRef(queue);
 	latestQueue.current = queue;
-	const [retryTurn, setRetryTurn] = useState<{ text: string; refused: boolean }>();
+	const [retryTurn, setRetryTurn] = useState<{ text: string; refused: boolean; fromComposer: boolean }>();
 	const refreshThreads = useRefreshThreads();
 	const [input, setInput] = useState("");
 	const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -232,7 +232,7 @@ export function Chat({
 		}
 		held.current = fromComposer ? { draft: { text, drafts: files, quote } } : { queued };
 		setPaused(false);
-		setRetryTurn(queued ? undefined : { text: body, refused: false });
+		setRetryTurn(queued ? undefined : { text: body, refused: false, fromComposer });
 		setHolding(true);
 		setAnchored(true);
 		if (fromComposer) {
@@ -278,7 +278,7 @@ export function Chat({
 		if (!retryTurn) return;
 		clearError();
 		if (retryTurn.refused) {
-			if (input || drafts.length) void submit(input, drafts);
+			if (retryTurn.fromComposer && (input || drafts.length)) void submit(input, drafts);
 			else void submit(retryTurn.text, [], false);
 			return;
 		}
