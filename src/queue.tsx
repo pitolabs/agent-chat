@@ -21,7 +21,9 @@ export function QueueList({
 	onResume,
 	onRemove,
 	onPromote,
+	blocked,
 }: {
+	blocked: boolean;
 	items: Queued[];
 	/** Nothing leaves until onResume or a message sent by hand. */
 	paused: boolean;
@@ -41,7 +43,7 @@ export function QueueList({
 				<span className="flex-1" role="status">
 					{labels.queued(items.length)} · {paused ? labels.queuePaused : labels.queueWaiting}
 				</span>
-				{paused && (
+				{paused && !blocked && (
 					<Button type="button" size="xs" variant="ghost" data-slot="queue-resume" onClick={onResume}>
 						<Play />
 						{labels.queueResume}
@@ -66,6 +68,7 @@ export function QueueList({
 							size="icon-xs"
 							variant="ghost"
 							data-slot="queue-send-now"
+							disabled={blocked}
 							aria-label={labels.sendNow}
 							title={labels.queuePromoteTitle}
 							onClick={() => onPromote(item.id)}

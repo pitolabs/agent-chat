@@ -85,7 +85,14 @@ export interface AgentChatConfig {
 	markdownComponents?: Components;
 	messageExtras?: (message: UIMessage) => { actions?: ReactNode; below?: ReactNode } | undefined;
 	onOpenAttachment?: (file: { name: string; mediaType: string; url: string }) => void;
-	features?: { dictation?: boolean; queue?: boolean; quote?: boolean; retry?: boolean; timestamps?: boolean };
+	features?: {
+		dictation?: boolean;
+		queue?: boolean;
+		quote?: boolean;
+		retry?: boolean;
+		timestamps?: boolean;
+		questions?: boolean;
+	};
 	limit?: { max: number; onContinue?: (thread: string) => Promise<void> };
 }
 export interface ChatProps {
@@ -125,6 +132,7 @@ export interface ChatShellProps {
 	children: ReactNode;
 }
 export interface HttpBackendOptions {
+	questions?: boolean;
 	base: string;
 	fetch?: (path: string, init?: RequestInit) => Promise<Response>;
 	runHeader?: string;

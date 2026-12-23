@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { Chat } from "@ai-sdk/react";
 import { createUIMessageStream, createUIMessageStreamResponse, type FileUIPart, type UIMessage } from "ai";
-import { httpBackend } from "../src/http-backend.ts";
+import { httpBackend, questionContinuation } from "../src/http-backend.ts";
 import type { ChatFailure, HttpBackendOptions } from "../src/types.ts";
 
 interface Received {
@@ -9,6 +9,7 @@ interface Received {
 	path: string;
 	type: string | null;
 	body: string;
+	questions?: string;
 }
 const received: Received[] = [];
 let reply: (request: Received) => Response;
@@ -22,6 +23,7 @@ const server = Bun.serve({
 			path: pathname + search,
 			type: request.headers.get("content-type"),
 			body: await request.text(),
+			questions: request.headers.get("x-agent-questions") ?? undefined,
 		};
 		received.push(seen);
 		return reply(seen);
@@ -137,6 +139,53 @@ describe("POST chat", () => {
 		expect(admitted).toEqual([]);
 		if (!chat.error) throw new Error("the refusal did not reach the chat");
 		expect(backend.failure(chat.error)).toEqual(failure);
+	});
+});
+
+describe("questions", () => {
+	const call = { runId: "run-1", toolCallId: "call-1" };
+
+	/** A conversation whose last turn was the agent's, as one waiting on a question is. */
+	async function waiting(options: Partial<HttpBackendOptions>) {
+		reply = () => turn();
+		const { chat } = conversation(options);
+		await chat.sendMessage({ parts: [{ type: "text", text: "me entreviste" }] });
+		return chat;
+	}
+
+	test.each([
+		["chosen options and a written one", { answer: { selected: ["Azul"], text: "Verde" } }],
+		["a written answer", { answer: { text: "Verde" } }],
+		["a skip", { skip: true }],
+	])("a continuation posts only the conversation, the call and %s", async (_, action) => {
+		const chat = await waiting({ questions: true });
+		await chat.sendMessage(undefined, { body: { ...call, ...action } });
+
+		expect(chat.error).toBeUndefined();
+		expect(sent(1)).toStrictEqual({ id: "conversa-1", ...call, ...action });
+		expect(received.map(({ questions }) => questions)).toEqual(["1", "1"]);
+	});
+
+	test("fields outside the contract never reach the server", async () => {
+		const chat = await waiting({ questions: true });
+		const extra = { id: "outra", messages: [], title: "x", requestContext: { role: "admin" } };
+		await chat.sendMessage(undefined, {
+			body: { ...call, ...extra, skip: false, answer: { selected: ["Azul"], approved: true } },
+		});
+		await chat.sendMessage(undefined, { body: { ...call, ...extra, skip: true, answer: { text: "Verde" } } });
+
+		expect(sent(1)).toStrictEqual({ id: "conversa-1", ...call, answer: { selected: ["Azul"] } });
+		expect(sent(2)).toStrictEqual({ id: "conversa-1", ...call, skip: true });
+	});
+
+	test("a client without questions does not announce the capability", async () => {
+		await waiting({});
+		expect(received[0].questions).toBeUndefined();
+	});
+
+	test("a body without a run ID is not a continuation", () => {
+		expect(questionContinuation(undefined)).toBeUndefined();
+		expect(questionContinuation({ toolCallId: "call-1", skip: true })).toBeUndefined();
 	});
 });
 
