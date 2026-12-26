@@ -14,6 +14,18 @@ export function questionContinuation(body: Record<string, unknown> | undefined) 
 	return { runId, toolCallId, answer: { selected, text } };
 }
 
+/** The browser lost the connection, before or during the answer (the AI SDK's own test for `isDisconnect`). */
+function isDisconnect(error: Error) {
+	if (!(error instanceof TypeError)) return false;
+	const message = error.message.toLowerCase();
+	return (
+		message.includes("fetch") ||
+		message.includes("network") ||
+		message === "load failed" ||
+		message === "error in input stream"
+	);
+}
+
 export function httpBackend({
 	base,
 	fetch: request = (path, init) => fetch(path, { ...init, cache: "no-store" }),
@@ -69,7 +81,7 @@ export function httpBackend({
 				if (error.statusCode === 413) return { kind: "too_large" };
 				if (error.statusCode === 503) return { kind: "unavailable" };
 			}
-			return { kind: "failed" };
+			return isDisconnect(error) ? { kind: "failed", network: true } : { kind: "failed" };
 		},
 		threads: () => json(`${base}/threads`),
 		history: (thread, signal) => json(`${threadPath(thread)}/messages`, { signal }),

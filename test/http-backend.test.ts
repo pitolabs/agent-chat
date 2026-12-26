@@ -125,6 +125,19 @@ describe("POST chat", () => {
 		expect(admitted).toEqual([run]);
 	});
 
+	test.each(["Failed to fetch", "network error", "Load failed", "Error in input stream"])(
+		"a dropped connection is a network failure: %s",
+		(message) => {
+			expect(httpBackend({ base }).failure(new TypeError(message))).toEqual({ kind: "failed", network: true });
+		},
+	);
+
+	test("an error that is not a dropped connection is not a network failure", () => {
+		const { failure } = httpBackend({ base });
+		expect(failure(new TypeError("x is undefined"))).toEqual({ kind: "failed" });
+		expect(failure(new Error("Load failed"))).toEqual({ kind: "failed" });
+	});
+
 	const refusals: [number, string, ChatFailure][] = [
 		[409, '{"by":"Ana"}', { kind: "busy", by: "Ana" }],
 		[409, "<html>conflict</html>", { kind: "busy" }],

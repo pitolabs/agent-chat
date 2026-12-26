@@ -1,6 +1,6 @@
 "use client";
 import { useChat } from "@ai-sdk/react";
-import type { FileUIPart, TextUIPart, UIMessage } from "ai";
+import type { ChatOnFinishCallback, FileUIPart, TextUIPart, UIMessage } from "ai";
 import { CircleAlert, Clock3 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { filePart } from "./attachments.ts";
@@ -10,9 +10,10 @@ import { useAgentChat } from "./config.tsx";
 import type { Labels } from "./labels.ts";
 import { cn } from "./lib/utils.ts";
 import { type Draft, PromptForm } from "./prompt-form.tsx";
-import { useQuestions } from "./questions.tsx";
+import { questionsOf, useQuestions } from "./questions.tsx";
 import { LimitNotice, type Queued, QueueList } from "./queue.tsx";
 import { quoteOf, withQuote } from "./quote.ts";
+import { hasTurn, sameAnswer, textOf } from "./recovery.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Suggestions } from "./suggestions.tsx";
@@ -39,7 +40,7 @@ function describeError(failure: ChatFailure, labels: Labels) {
 		case "unavailable":
 			return labels.failureUnavailable;
 		case "failed":
-			return labels.failureFailed(failure.detail);
+			return failure.network ? labels.failureNetwork : labels.failureFailed(failure.detail);
 	}
 }
 /**
@@ -49,6 +50,13 @@ function describeError(failure: ChatFailure, labels: Labels) {
 interface HeldTurn {
 	draft?: { text: string; drafts: Draft[]; quote?: string };
 	queued?: Queued;
+}
+/** The last turn sent from here, to find it in the history if the connection drops. */
+interface SentTurn {
+	text: string;
+	before: UIMessage[];
+	/** It was given back as refused, though the server may have taken it. */
+	refused?: HeldTurn;
 }
 
 export function Chat({
@@ -87,6 +95,11 @@ export function Chat({
 	const [waiting, setWaiting] = useState(remoteStop && running);
 	const [stoppedId, setStoppedId] = useState<string>();
 	const [pollError, setPollError] = useState(false);
+	// Reading the history without saying so: "ended" after a stream that may be incomplete, "asked" by the person.
+	const [checking, setChecking] = useState<"ended" | "asked">();
+	// The connection dropped and the history has no answer.
+	const [dropped, setDropped] = useState(false);
+	const sent = useRef<SentTurn | null>(null);
 	// Only a turn sent in this session is a scroll anchor: restored ones must not pull the view back.
 	const [anchored, setAnchored] = useState(false);
 	const held = useRef<HeldTurn | null>(null);
@@ -107,7 +120,9 @@ export function Chat({
 		stop: abort,
 		clearError,
 		error,
-	} = useChat({ id, messages: initial, transport, onFinish: refreshThreads });
+	} = useChat({ id, messages: initial, transport, onFinish: finished });
+	const latestMessages = useRef(messages);
+	latestMessages.current = messages;
 	const stopRef = useRef(stopTurn);
 	const active = status === "submitted" || status === "streaming";
 	const room = limit
@@ -123,11 +138,13 @@ export function Chat({
 		labels,
 		reload: backend.history?.bind(backend, id),
 	});
-	const blocked = waiting || reading || holding || stopping || questions.blocked;
+	const blocked = waiting || checking === "asked" || reading || holding || stopping || questions.blocked;
 	useEffect(() => {
 		if (questions.pending) setRetryTurn(undefined);
 	}, [questions.pending]);
-	const failure = error && !questions.blocked ? backend.failure(error) : undefined;
+	let failure = error && !questions.blocked ? backend.failure(error) : undefined;
+	if ((dropped || checking === "asked") && !questions.blocked) failure = { kind: "failed", network: true };
+	const offline = failure?.kind === "failed" && failure.network;
 	let lastUser: string | undefined;
 	for (let i = messages.length - 1; i >= 0; i--)
 		if (messages[i].role === "user") {
@@ -145,11 +162,73 @@ export function Chat({
 		[],
 	);
 
+	/** The stream ended. The turn goes on in the server without it, so what is missing is read from the history. */
+	function finished({
+		message,
+		isAbort,
+		isDisconnect,
+		isError,
+		finishReason,
+	}: Parameters<ChatOnFinishCallback<UIMessage>>[0]) {
+		refreshThreads();
+		if (!remoteStop || held.current || !sent.current || isAbort || questions.checking) return;
+		if (features.questions && questionsOf(message).some((question) => question.state === "pending")) return;
+		if (isDisconnect) {
+			clearError();
+			pollDelay.current = 0;
+			setWaiting(true);
+		} else if (!isError && !finishReason && !stopping) {
+			// Not proof of a cut: a server may leave the reason out.
+			pollDelay.current = 0;
+			setChecking("ended");
+		}
+	}
+
+	/** Takes the final history; false when the turn's answer is not there. */
+	function settle(stored: UIMessage[], last: boolean) {
+		const turn = sent.current;
+		if (!turn) {
+			setMessages(stored);
+			return true;
+		}
+		const arrived = hasTurn(stored, turn.before, turn.text);
+		const answered = arrived && stored.at(-1)?.role === "assistant";
+		if (!answered && !last) return false;
+		if (answered ? !sameAnswer(stored.at(-1), latestMessages.current.at(-1)) : arrived && turn.refused)
+			setMessages(stored);
+		if (arrived && turn.refused) {
+			const { draft, queued } = turn.refused;
+			turn.refused = undefined;
+			if (draft && input === draft.text) {
+				for (const { url } of drafts) URL.revokeObjectURL(url);
+				setInput("");
+				setDrafts([]);
+				setQuote(undefined);
+			}
+			if (queued) setQueue((items) => items.filter((item) => item.id !== queued.id));
+			if (fresh && !started.current) {
+				started.current = true;
+				onStarted?.();
+			}
+		}
+		// Given back and not in the history: it never arrived, and can be sent again.
+		setDropped(!answered && !turn.refused);
+		return true;
+	}
+	const settleRef = useRef(settle);
+	const checkingRef = useRef(checking);
+	useEffect(() => {
+		settleRef.current = settle;
+		checkingRef.current = checking;
+	});
+
+	const polling = waiting || !!checking;
 	useEffect(() => {
 		const history = backend.history;
-		if (!waiting || !history) return;
+		if (!polling || !history) return;
 		const controller = new AbortController();
 		let next = 0;
+		let missed = false;
 		const poll = async () => {
 			pollDelay.current = 4000;
 			try {
@@ -159,17 +238,31 @@ export function Chat({
 				if (result.running) {
 					runRef.current = result.run;
 					setRun(result.run);
-				} else {
+					setWaiting(true);
+					setChecking(undefined);
+				} else if (settleRef.current(result.messages, missed)) {
 					runRef.current = null;
 					setRun(null);
 					setAnchored(false);
-					setMessages(result.messages);
 					setWaiting(false);
+					setChecking(undefined);
 					refreshThreads();
 					return;
+				} else {
+					// The run may be over a moment before its answer is stored.
+					missed = true;
+					pollDelay.current = 1000;
 				}
 			} catch {
-				if (!controller.signal.aborted) setPollError(true);
+				if (controller.signal.aborted) return;
+				if (checkingRef.current === "asked") {
+					setChecking(undefined);
+					setDropped(true);
+					return;
+				}
+				setChecking(undefined);
+				setWaiting(true);
+				setPollError(true);
 			}
 			if (!controller.signal.aborted) next = window.setTimeout(poll, pollDelay.current);
 		};
@@ -178,7 +271,52 @@ export function Chat({
 			controller.abort();
 			window.clearTimeout(next);
 		};
-	}, [waiting, id, setMessages, refreshThreads, backend]);
+	}, [polling, id, refreshThreads, backend]);
+
+	// A phone can leave the stream of a hidden page open and silent: back on screen, the history says if the turn is over.
+	useEffect(() => {
+		const history = backend.history;
+		if (!active || !remoteStop || !history || questions.checking) return;
+		const controller = new AbortController();
+		let next = 0;
+		let asking = false;
+		const check = async () => {
+			window.clearTimeout(next);
+			if (asking || document.visibilityState !== "visible") return;
+			const target = runRef.current;
+			if (!held.current && target) {
+				asking = true;
+				const result = await history(id, controller.signal).catch(() => undefined);
+				asking = false;
+				if (controller.signal.aborted) return;
+				if (result && !(result.running && result.run === target)) {
+					pollDelay.current = 0;
+					setChecking("ended");
+					void abort();
+					return;
+				}
+			}
+			next = window.setTimeout(check, 4000);
+		};
+		document.addEventListener("visibilitychange", check);
+		return () => {
+			controller.abort();
+			window.clearTimeout(next);
+			document.removeEventListener("visibilitychange", check);
+		};
+	}, [active, remoteStop, questions.checking, id, backend, abort]);
+
+	/** Reads the conversation again without a page load, which would lose the draft and its files. */
+	function refresh() {
+		if (!backend.history) {
+			location.reload();
+			return;
+		}
+		clearError();
+		setDropped(false);
+		pollDelay.current = 0;
+		setChecking("asked");
+	}
 
 	// The server took the turn (HTTP 200 from /api/chat): the held draft is spent, the new conversation has its URL, and
 	// a "Parar" pressed meanwhile is sent now.
@@ -212,6 +350,7 @@ export function Chat({
 		setHolding(false);
 		setStopping(false);
 		setRetryTurn((last) => last && { ...last, refused: true });
+		if (sent.current) sent.current.refused = turn;
 		if (turn.queued) {
 			const queued = turn.queued;
 			setQueue((items) => [queued, ...items]);
@@ -229,6 +368,8 @@ export function Chat({
 	async function submit(text: string, files: Draft[] = [], fromComposer = true, queued?: Queued) {
 		const passage = queued?.quote ?? (fromComposer ? quote : undefined);
 		const body = withQuote(text ? passage : undefined, text);
+		setChecking(undefined);
+		setDropped(false);
 		setReading(true);
 		let parts: (FileUIPart | TextUIPart)[];
 		const convert = attachments ? (attachments.toPart ?? filePart) : filePart;
@@ -255,6 +396,7 @@ export function Chat({
 			setDrafts([]);
 		}
 		if (body) parts.push({ type: "text", text: body });
+		sent.current = { text: textOf({ id: "", role: "user", parts }), before: messages };
 		onTurnStart?.();
 		void sendMessage({ parts, ...(features.timestamps ? { metadata: { createdAt: new Date().toISOString() } } : {}) });
 	}
@@ -265,6 +407,7 @@ export function Chat({
 	}
 	function interrupt() {
 		setPaused(false);
+		setDropped(false);
 		clearError();
 		if (active) void stopTurn();
 	}
@@ -283,7 +426,7 @@ export function Chat({
 		if (now) interrupt();
 	}
 	useEffect(() => {
-		if (!queue.length || active || blocked || paused || error) return;
+		if (!queue.length || active || blocked || checking || paused || error || dropped) return;
 		const [next, ...rest] = queue;
 		setQueue(rest);
 		void submit(next.text, next.drafts, false, next);
@@ -354,6 +497,7 @@ export function Chat({
 				// The run ends by itself on the server: the composer stays shut until it is no longer running.
 				runRef.current = null;
 				setRun(null);
+				sent.current = null;
 				pollDelay.current = 1000;
 				setWaiting(true);
 				abort();
@@ -469,16 +613,15 @@ export function Chat({
 					<Alert variant="destructive">
 						<CircleAlert />
 						<AlertTitle>{describeError(failure, labels)}</AlertTitle>
-						{features.retry && (
+						{(offline || (features.retry && retryTurn?.text)) && (
 							<div className="flex gap-2">
-								{retryTurn?.text && (
+								{offline ? (
+									<Button size="sm" variant="outline" disabled={checking === "asked"} onClick={refresh}>
+										{labels.refreshConversation}
+									</Button>
+								) : (
 									<Button size="sm" variant="outline" onClick={retry}>
 										{labels.retry}
-									</Button>
-								)}
-								{failure.kind === "failed" && failure.network && (
-									<Button size="sm" variant="outline" onClick={() => location.reload()}>
-										{labels.reload}
 									</Button>
 								)}
 							</div>
@@ -489,10 +632,11 @@ export function Chat({
 				{queue.length > 0 && (
 					<QueueList
 						items={queue}
-						paused={paused || !!error || questions.blocked}
+						paused={paused || !!error || dropped || questions.blocked}
 						blocked={questions.blocked}
 						onResume={() => {
 							clearError();
+							setDropped(false);
 							setPaused(false);
 						}}
 						onRemove={(id) => {
