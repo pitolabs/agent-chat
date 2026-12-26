@@ -29,6 +29,7 @@ export type ChatFailure =
 	| { kind: "busy"; by?: string }
 	| { kind: "too_large" }
 	| { kind: "unavailable" }
+	/** `network`: the connection dropped, so the server may have done what was asked; never offered to send again. */
 	| { kind: "failed"; detail?: string; network?: boolean };
 export interface ChatBackend {
 	/** Call admitted when the server takes the turn, with the run ID if available. */

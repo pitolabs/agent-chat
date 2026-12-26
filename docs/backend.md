@@ -73,6 +73,8 @@ new DefaultChatTransport({
 
 - `GET /threads/{id}/messages` returns `{ messages: UIMessage[], running: boolean, run: string | null }`. Load it before mounting `Chat` and pass `initial`, `running` and `initialRun`. While a restored run is active the component polls until the history is final.
 - `POST /threads/{id}/stop` receives `{ run: string }`. Stop **only** that run and return `{ stopped: boolean }`; return false if it has already finished. A delayed request must never stop its successor. After a successful stop the client polls for the final partial response.
+- When the connection drops mid-answer, the stream ends without a `finishReason`, or the page comes back on screen after the run is over, the client reads `GET /threads/{id}/messages` until `running` is false and shows the stored answer. Keep the run going after the client disconnects, store its answer before reporting `running: false`, and send `finishReason` in the `finish` chunk to spare that read.
+- `failure(error)` returns `{ kind: "failed", network: true }` for a dropped connection. The server may have done what was asked, so the chat offers to refresh the conversation (`failureNetwork` and `refreshConversation` labels) and never to send again, also with `features.retry`. The refresh keeps the draft unless its turn is in the history; without `history` it reloads the page.
 - Omit either `stop` or `history` from a custom backend for local cancellation only. The client aborts the stream, keeps the message and marks the interruption. The queue lives only in the mounted conversation.
 
 ## Sidebar

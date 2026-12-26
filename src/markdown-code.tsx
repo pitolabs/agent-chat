@@ -4,6 +4,7 @@ import type * as React from "react";
 import type { ExtraProps } from "react-markdown";
 import { useAgentChat } from "./config.tsx";
 import { useHighlightedCode } from "./hooks/use-highlighted-code.ts";
+import { MessageDraft } from "./message-draft.tsx";
 import {
 	CodeBlock,
 	CodeBlockActions,
@@ -28,6 +29,7 @@ export function MarkdownPre({ node, children, ...props }: React.ComponentProps<"
 		.join("")
 		.replace(/\n$/, "");
 
+	if (language === "message") return <MessageDraft text={code} />;
 	return <MarkdownCodeBlock code={code} language={language} />;
 }
 

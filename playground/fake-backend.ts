@@ -6,6 +6,10 @@
 //   "travado" -> a 200 stream that only says "start" and then nothing until stopped;
 //   "trabalhando" -> a tool call that starts (web_open) and never finishes until stopped;
 //   "aba fechada" -> web_open for 3 s, then an answer: a turn that ends by itself, read or not;
+//   "rascunho longo" -> two ```message blocks, a long one and a short one, and a common code block;
+//   "queda" -> an answer whose connection breaks after a few words; "fim calado" -> one whose stream closes there, with no
+//   "finish"; "parada" -> one whose stream stays open there and says nothing more. In all three the run goes on and is stored
+//   ("devagar": the first words take 2 s);
 //   anything else -> two sentences.
 // Questions, only on the full backend and for a POST with "X-Agent-Questions: 1" (without it: "anything else"):
 //   "entrevista" -> a single choice, then a multiple choice, then "Anotado: <answer> · <answer>." ("sem resposta" for a
@@ -46,6 +50,16 @@ const INTERVIEW: Question[] = [
 		options: [{ label: "Compras", recommended: true }, { label: "Vendas" }, { label: "Estoque" }],
 	},
 ];
+const LONG_DRAFT = [
+	"Olá! Seguem as informações da **reserva**:",
+	"",
+	`https://example.com/${"caminho-longo".repeat(12)}`,
+	"",
+	...Array.from({ length: 16 }, (_, index) => `${index + 1}. Orientação de chegada.`),
+	"",
+	"Até breve!",
+].join("\n");
+const SHORT_DRAFT = "Olá! O check-in é a partir das 15h.\n\nQualquer dúvida, é só chamar.";
 const OPEN_QUESTION: Question[] = [{ question: "O que mais devemos considerar?" }];
 
 /** A run suspended on a question: the assistant message it is writing and what was answered so far. */
@@ -106,6 +120,26 @@ function answerOf({ options, selectionMode }: Question, answer: unknown): string
 	return values.length === 1 ? values[0] : undefined;
 }
 
+/** What the browser gets of a run that goes on without it: a few words, then the connection breaks, closes or hangs. */
+function cut(stream: ReadableStream<UIMessageChunk>, how: "break" | "close" | "hang") {
+	const reader = stream.getReader();
+	let words = 0;
+	return new ReadableStream<UIMessageChunk>({
+		async pull(controller) {
+			if (words === 4) {
+				if (how === "hang") return new Promise(() => {});
+				if (how === "close") controller.close();
+				else controller.error(new Error("scripted drop"));
+				return;
+			}
+			const { done, value } = await reader.read();
+			if (done) return controller.close();
+			if (value.type === "text-delta") words++;
+			controller.enqueue(value);
+		},
+	});
+}
+
 export function fakeBackend(minimal = false): (req: Request) => Promise<Response> {
 	const delay = 150;
 	const threads = new Map<string, Thread>();
@@ -149,6 +183,15 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 						);
 						await pause(3000);
 						await say("Pronto: a Unidade A está livre nessas datas.");
+					} else if (lower.includes("rascunho longo")) {
+						await say(
+							`Duas opções:\n\n\`\`\`message\n${LONG_DRAFT}\n\`\`\`\n\n\`\`\`message\n${SHORT_DRAFT}\n\`\`\`\n\n\`\`\`\ncódigo comum\n\`\`\``,
+						);
+					} else if (/queda|fim calado|parada/.test(lower)) {
+						if (lower.includes("devagar")) await pause(2000);
+						await say("A Unidade A está livre ");
+						await pause(3000);
+						await say("nessas datas, e a resposta chegou até o fim.");
 					} else if (lower.includes("travado")) {
 						await pause(600_000);
 					} else if (lower.includes("trabalhando")) {
@@ -453,7 +496,13 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 				thread.updatedAt = new Date();
 			})();
 			return createUIMessageStreamResponse({
-				stream: forResponse,
+				stream: lower.includes("queda")
+					? cut(forResponse, "break")
+					: lower.includes("fim calado")
+						? cut(forResponse, "close")
+						: lower.includes("parada")
+							? cut(forResponse, "hang")
+							: forResponse,
 				keepAliveMs: 15_000,
 				headers: { "x-agent-chat-run": run.run },
 			});

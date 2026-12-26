@@ -40,6 +40,8 @@ function buildLabels(name: string) {
 			detail
 				? `Não consegui responder: ${detail}.`
 				: `${name} não conseguiu terminar a resposta. Tente de novo em instantes.`,
+		failureNetwork: `A conexão caiu. ${name} pode ter concluído o pedido. Atualize a conversa antes de enviar de novo.`,
+		refreshConversation: "Atualizar conversa",
 		failureTooLarge: "Os anexos passaram do limite. Envie arquivos menores.",
 		attachmentType: "Anexe arquivos PDF, JPEG, PNG ou WebP.",
 		attachmentTooBig: (mb: number) => `Cada anexo pode ter até ${mb} MB.`,
