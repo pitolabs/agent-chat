@@ -6,6 +6,7 @@
 //   "travado" -> a 200 stream that only says "start" and then nothing until stopped;
 //   "trabalhando" -> a tool call that starts (web_open) and never finishes until stopped;
 //   "aba fechada" -> web_open for 3 s, then an answer: a turn that ends by itself, read or not;
+//   "rascunho longo" -> two ```message blocks, a long one and a short one, and a common code block;
 //   "queda" -> an answer whose connection breaks after a few words; "fim calado" -> one whose stream closes there, with no
 //   "finish"; "parada" -> one whose stream stays open there and says nothing more. In all three the run goes on and is stored
 //   ("devagar": the first words take 2 s);
@@ -49,6 +50,16 @@ const INTERVIEW: Question[] = [
 		options: [{ label: "Compras", recommended: true }, { label: "Vendas" }, { label: "Estoque" }],
 	},
 ];
+const LONG_DRAFT = [
+	"Olá! Seguem as informações da **reserva**:",
+	"",
+	`https://example.com/${"caminho-longo".repeat(12)}`,
+	"",
+	...Array.from({ length: 16 }, (_, index) => `${index + 1}. Orientação de chegada.`),
+	"",
+	"Até breve!",
+].join("\n");
+const SHORT_DRAFT = "Olá! O check-in é a partir das 15h.\n\nQualquer dúvida, é só chamar.";
 const OPEN_QUESTION: Question[] = [{ question: "O que mais devemos considerar?" }];
 
 /** A run suspended on a question: the assistant message it is writing and what was answered so far. */
@@ -172,6 +183,10 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 						);
 						await pause(3000);
 						await say("Pronto: a Unidade A está livre nessas datas.");
+					} else if (lower.includes("rascunho longo")) {
+						await say(
+							`Duas opções:\n\n\`\`\`message\n${LONG_DRAFT}\n\`\`\`\n\n\`\`\`message\n${SHORT_DRAFT}\n\`\`\`\n\n\`\`\`\ncódigo comum\n\`\`\``,
+						);
 					} else if (/queda|fim calado|parada/.test(lower)) {
 						if (lower.includes("devagar")) await pause(2000);
 						await say("A Unidade A está livre ");

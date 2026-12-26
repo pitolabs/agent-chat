@@ -7,7 +7,7 @@ Give your users a React conversation where they can attach a PDF, ask *when does
 
 ## ✨ What you get
 
-- 💬 **Streaming answers**: Markdown, highlighted code and tables that stack on a phone.
+- 💬 **Streaming answers**: Markdown, highlighted code and tables that stack on a phone. A fenced block with the language `message` becomes a card to read and copy a drafted message.
 - 🔎 **Tool traces**: name each step and let people inspect its input and result.
 - 📎 **Attachments**: drop, paste or pick a PDF or image, or supply your own conversion.
 - 🎙️ **Dictation**: optional recording with local recovery after a reload.

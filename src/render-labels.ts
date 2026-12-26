@@ -12,6 +12,8 @@ export function renderLabels() {
 			`Voltar à referência ${reference + 1}${rereference > 1 ? `-${rereference}` : ""}`,
 		plainTextCode: "Texto",
 		copyCode: "Copiar código",
+		showMore: "Mostrar mais",
+		showLess: "Mostrar menos",
 		copied: "Copiado",
 		copyFailed: "Não foi possível copiar.",
 		scrollToStart: "Ir para a primeira mensagem",
