@@ -13,7 +13,7 @@ import { type Draft, PromptForm } from "./prompt-form.tsx";
 import { questionsOf, useQuestions } from "./questions.tsx";
 import { LimitNotice, type Queued, QueueList } from "./queue.tsx";
 import { quoteOf, withQuote } from "./quote.ts";
-import { hasTurn, sameAnswer, textOf } from "./recovery.ts";
+import { beforeAnswer, hasTurn, sameAnswer, textOf } from "./recovery.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Suggestions } from "./suggestions.tsx";
@@ -93,6 +93,13 @@ export function Chat({
 	const [stopping, setStopping] = useState(false);
 	const remoteStop = !!(backend.stop && backend.history);
 	const [waiting, setWaiting] = useState(remoteStop && running);
+	const canFollow = remoteStop && !!backend.resume;
+	// The running turn could not be followed live: say it is working, and keep trying.
+	const [detached, setDetached] = useState(false);
+	/** The history read just before following a run, until its stream is accepted. */
+	const joining = useRef<UIMessage[] | null>(null);
+	const followed = useRef(false);
+	const stopped = useRef(false);
 	const [stoppedId, setStoppedId] = useState<string>();
 	const [pollError, setPollError] = useState(false);
 	// Reading the history without saying so: "ended" after a stream that may be incomplete, "asked" by the person.
@@ -109,7 +116,7 @@ export function Chat({
 	const [run, setRun] = useState<string | null>(initialRun);
 	const runRef = useRef<string | null>(initialRun);
 	const transport = useMemo(() => backend.transport((run) => admitted.current(run)), [backend]);
-	const pollDelay = useRef(4000);
+	const pollDelay = useRef(canFollow ? 0 : 4000);
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const {
@@ -118,6 +125,7 @@ export function Chat({
 		setMessages,
 		status,
 		stop: abort,
+		resumeStream,
 		clearError,
 		error,
 	} = useChat({ id, messages: initial, transport, onFinish: finished });
@@ -171,7 +179,7 @@ export function Chat({
 		finishReason,
 	}: Parameters<ChatOnFinishCallback<UIMessage>>[0]) {
 		refreshThreads();
-		if (!remoteStop || held.current || !sent.current || isAbort || questions.checking) return;
+		if (!remoteStop || held.current || !(sent.current || followed.current) || isAbort || questions.checking) return;
 		if (features.questions && questionsOf(message).some((question) => question.state === "pending")) return;
 		if (isDisconnect) {
 			clearError();
@@ -188,6 +196,7 @@ export function Chat({
 	function settle(stored: UIMessage[], last: boolean) {
 		const turn = sent.current;
 		if (!turn) {
+			if (canFollow && !last && stored.at(-1)?.role !== "assistant") return false;
 			setMessages(stored);
 			return true;
 		}
@@ -196,7 +205,15 @@ export function Chat({
 		if (!answered && !last) return false;
 		if (answered ? !sameAnswer(stored.at(-1), latestMessages.current.at(-1)) : arrived && turn.refused)
 			setMessages(stored);
-		if (arrived && turn.refused) {
+		if (arrived) reclaim(turn);
+		// Given back and not in the history: it never arrived, and can be sent again.
+		setDropped(!answered && !turn.refused);
+		return true;
+	}
+
+	/** The server had taken a turn that was given back: its draft leaves the composer. */
+	function reclaim(turn: SentTurn) {
+		if (turn.refused) {
 			const { draft, queued } = turn.refused;
 			turn.refused = undefined;
 			if (draft && input === draft.text) {
@@ -211,9 +228,18 @@ export function Chat({
 				onStarted?.();
 			}
 		}
-		// Given back and not in the history: it never arrived, and can be sent again.
-		setDropped(!answered && !turn.refused);
-		return true;
+	}
+
+	/** The run's stream was accepted: its answer is replayed from the beginning, in place of what is on screen. */
+	function join(stored: UIMessage[]) {
+		const turn = sent.current;
+		if (turn && hasTurn(stored, turn.before, turn.text)) reclaim(turn);
+		followed.current = true;
+		setMessages(beforeAnswer(latestMessages.current, stored));
+		setDetached(false);
+		setPollError(false);
+		setWaiting(false);
+		setChecking(undefined);
 	}
 	const settleRef = useRef(settle);
 	const checkingRef = useRef(checking);
@@ -223,14 +249,19 @@ export function Chat({
 	});
 
 	const polling = waiting || !!checking;
+	const alone = waiting && (!canFollow || detached || pollError || stopped.current);
 	useEffect(() => {
 		const history = backend.history;
 		if (!polling || !history) return;
 		const controller = new AbortController();
 		let next = 0;
 		let missed = false;
+		let asking = false;
 		const poll = async () => {
-			pollDelay.current = 4000;
+			window.clearTimeout(next);
+			if (asking) return;
+			asking = true;
+			pollDelay.current = canFollow ? 2000 : 4000;
 			try {
 				const result = await history(id, controller.signal);
 				if (controller.signal.aborted) return;
@@ -240,10 +271,23 @@ export function Chat({
 					setRun(result.run);
 					setWaiting(true);
 					setChecking(undefined);
+					if (canFollow && !stopped.current) {
+						await abort();
+						if (controller.signal.aborted) return;
+						joining.current = result.messages;
+						await resumeStream({ body: { run: result.run } });
+						// Null: accepted, and the stream took over. Still here only if it dropped at once.
+						if (joining.current) {
+							joining.current = null;
+							clearError();
+							setDetached(true);
+						}
+					}
 				} else if (settleRef.current(result.messages, missed)) {
 					runRef.current = null;
 					setRun(null);
 					setAnchored(false);
+					setDetached(false);
 					setWaiting(false);
 					setChecking(undefined);
 					refreshThreads();
@@ -263,36 +307,54 @@ export function Chat({
 				setChecking(undefined);
 				setWaiting(true);
 				setPollError(true);
+			} finally {
+				asking = false;
 			}
 			if (!controller.signal.aborted) next = window.setTimeout(poll, pollDelay.current);
 		};
 		next = window.setTimeout(poll, pollDelay.current);
+		const wake = () => {
+			if (document.visibilityState === "visible") void poll();
+		};
+		document.addEventListener("visibilitychange", wake);
+		window.addEventListener("online", wake);
 		return () => {
 			controller.abort();
 			window.clearTimeout(next);
+			document.removeEventListener("visibilitychange", wake);
+			window.removeEventListener("online", wake);
 		};
-	}, [polling, id, refreshThreads, backend]);
+	}, [polling, id, refreshThreads, backend, canFollow, abort, resumeStream, clearError]);
 
-	// A phone can leave the stream of a hidden page open and silent: back on screen, the history says if the turn is over.
+	// A phone can leave the stream of a hidden page open and silent: back on screen, the history says if the turn is over,
+	// and one still running is followed again.
 	useEffect(() => {
 		const history = backend.history;
 		if (!active || !remoteStop || !history || questions.checking) return;
 		const controller = new AbortController();
 		let next = 0;
 		let asking = false;
-		const check = async () => {
+		const check = async (event?: Event) => {
 			window.clearTimeout(next);
 			if (asking || document.visibilityState !== "visible") return;
 			const target = runRef.current;
 			if (!held.current && target) {
 				asking = true;
+				const shown = latestMessages.current;
 				const result = await history(id, controller.signal).catch(() => undefined);
+				// Text still arriving is a healthy stream: replaying it would only make the page jump.
+				if (event && canFollow) await new Promise((resolve) => window.setTimeout(resolve, 1000));
 				asking = false;
 				if (controller.signal.aborted) return;
 				if (result && !(result.running && result.run === target)) {
 					pollDelay.current = 0;
 					setChecking("ended");
 					void abort();
+					return;
+				}
+				if (result && event && canFollow && !stopped.current && latestMessages.current === shown) {
+					pollDelay.current = 0;
+					setWaiting(true);
 					return;
 				}
 			}
@@ -304,7 +366,7 @@ export function Chat({
 			window.clearTimeout(next);
 			document.removeEventListener("visibilitychange", check);
 		};
-	}, [active, remoteStop, questions.checking, id, backend, abort]);
+	}, [active, remoteStop, canFollow, questions.checking, id, backend, abort]);
 
 	/** Reads the conversation again without a page load, which would lose the draft and its files. */
 	function refresh() {
@@ -325,6 +387,9 @@ export function Chat({
 		admitted.current = (value) => {
 			runRef.current = value;
 			setRun(value);
+			const stored = joining.current;
+			joining.current = null;
+			if (stored) join(stored);
 			const turn = held.current;
 			if (!turn) return;
 			held.current = null;
@@ -396,6 +461,8 @@ export function Chat({
 			setDrafts([]);
 		}
 		if (body) parts.push({ type: "text", text: body });
+		followed.current = false;
+		stopped.current = false;
 		sent.current = { text: textOf({ id: "", role: "user", parts }), before: messages };
 		onTurnStart?.();
 		void sendMessage({ parts, ...(features.timestamps ? { metadata: { createdAt: new Date().toISOString() } } : {}) });
@@ -498,6 +565,7 @@ export function Chat({
 				runRef.current = null;
 				setRun(null);
 				sent.current = null;
+				stopped.current = true;
 				pollDelay.current = 1000;
 				setWaiting(true);
 				abort();
@@ -516,7 +584,7 @@ export function Chat({
 		>
 			<div ref={root} className="flex min-h-0 flex-1 flex-col">
 				{/* A row of its own above the messages (never over them, never in the composer's tray). */}
-				{waiting && (
+				{alone && (
 					<div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-3 sm:px-7">
 						<Alert role="status" className="bg-card shadow-sm">
 							<Clock3 />
@@ -577,7 +645,7 @@ export function Chat({
 											)}
 										</MessageScrollerItem>
 									))}
-									{status === "submitted" && (
+									{(status === "submitted" || (waiting && !alone)) && (
 										<MessageScrollerItem messageId="thinking">
 											<Trace>
 												<TraceLine status="running">

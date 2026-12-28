@@ -26,12 +26,34 @@ function isDisconnect(error: Error) {
 	);
 }
 
+/** Fails a stream that went quiet past the server's heartbeats: a phone can leave a dead connection open for minutes. */
+function alive(response: Response, ms = 40_000) {
+	if (!response.body) return response;
+	let timer: ReturnType<typeof setTimeout>;
+	const watch = (controller: TransformStreamDefaultController<Uint8Array>) => {
+		clearTimeout(timer);
+		timer = setTimeout(() => controller.error(new TypeError("network error")), ms);
+	};
+	const body = response.body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			start: watch,
+			transform(chunk, controller) {
+				watch(controller);
+				controller.enqueue(chunk);
+			},
+			flush: () => clearTimeout(timer),
+		}),
+	);
+	return new Response(body, { status: response.status, headers: response.headers });
+}
+
 export function httpBackend({
 	base,
 	fetch: request = (path, init) => fetch(path, { ...init, cache: "no-store" }),
 	runHeader = "x-agent-chat-run",
 	titleOf = title,
 	questions,
+	resume = false,
 }: HttpBackendOptions): Required<ChatBackend> {
 	const threadPath = (id: string) => `${base}/threads/${encodeURIComponent(id)}`;
 	async function json(path: string, init?: RequestInit) {
@@ -40,15 +62,20 @@ export function httpBackend({
 		return response.json();
 	}
 	return {
+		resume,
 		transport: (admitted) =>
 			new DefaultChatTransport<UIMessage>({
 				api: `${base}/chat`,
 				headers: questions ? { "x-agent-questions": "1" } : undefined,
 				fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const response = await request(String(input), init);
-					if (response.ok) admitted(response.headers.get(runHeader));
-					return response;
+					if (!response.ok || response.status === 204) return response;
+					admitted(response.headers.get(runHeader));
+					return resume ? alive(response) : response;
 				}) as typeof fetch,
+				prepareReconnectToStreamRequest: ({ id, body }) => ({
+					api: `${threadPath(id)}/stream?run=${encodeURIComponent(String(body?.run))}`,
+				}),
 				prepareSendMessagesRequest: ({ messages, id, body }) => {
 					const continuation = questions ? questionContinuation(body) : undefined;
 					if (continuation) return { body: { id, ...continuation } };

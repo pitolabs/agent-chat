@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { UIMessage } from "ai";
-import { hasTurn, sameAnswer } from "../src/recovery.ts";
+import { beforeAnswer, hasTurn, sameAnswer } from "../src/recovery.ts";
 
 let id = 0;
 const says = (role: "user" | "assistant", text: string): UIMessage => ({
@@ -32,4 +32,12 @@ test("the same answer has the same text and the same questions", () => {
 test("the same words twice in a row need one more message", () => {
 	expect(hasTurn(before, before, "sim")).toBe(false);
 	expect(hasTurn([...before, says("user", "sim")], before, "sim")).toBe(true);
+});
+
+test("a followed answer is replayed after its question, without what was already on screen", () => {
+	const question = says("user", "e agora?");
+	const stored = [...before, says("user", "e agora?")];
+	expect(beforeAnswer([...before, question, says("assistant", "Fei")], stored)).toEqual([...before, question]);
+	expect(beforeAnswer([], stored)).toEqual(stored);
+	expect(beforeAnswer(before, stored)).toEqual(stored);
 });

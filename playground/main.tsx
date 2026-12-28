@@ -19,7 +19,9 @@ link.rel = "stylesheet";
 link.href = `/${variant}.css`;
 document.head.append(link);
 const agent = { name: "Assistente", Mark: MessagesSquare };
-const full = httpBackend({ base: "/api/full", questions: true });
+// Following a running turn is on unless /plain/?poll: a server without the stream route is read by its history.
+const resume = !new URLSearchParams(location.search).has("poll");
+const full = httpBackend({ base: "/api/full", questions: true, resume });
 // The queue is off unless asked for (/plain/?queue): it changes what the composer does while an answer streams.
 const queue = new URLSearchParams(location.search).has("queue");
 const { transport, failure } = httpBackend({ base: "/api/minimal" });

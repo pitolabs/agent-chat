@@ -37,6 +37,8 @@ export interface ChatBackend {
 	failure(error: Error): ChatFailure;
 	/** With stop: a turn survives the tab and can be stopped on the server. */
 	history?(thread: string, signal: AbortSignal): Promise<History>;
+	/** The transport's `reconnectToStream` replays the running turn from its beginning and follows it (null: not running). */
+	resume?: boolean;
 	/** False if that run is no longer the one running. */
 	stop?(thread: string, run: string): Promise<boolean>;
 	threads?(): Promise<ThreadList>;
@@ -134,6 +136,8 @@ export interface ChatShellProps {
 }
 export interface HttpBackendOptions {
 	questions?: boolean;
+	/** The server has `GET /threads/{id}/stream`: a running turn is followed live after a reload or a lost connection. */
+	resume?: boolean;
 	base: string;
 	fetch?: (path: string, init?: RequestInit) => Promise<Response>;
 	runHeader?: string;
