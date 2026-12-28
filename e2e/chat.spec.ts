@@ -511,7 +511,7 @@ test("the composer does not move when a running conversation loads", async ({ pa
 		const skeleton = page.getByRole("status", { name: "Carregando conversa" });
 		await expect(skeleton).toBeVisible();
 		const before = await skeleton.locator("> div:last-child").boundingBox();
-		await expect(page.getByText("Assistente ainda está trabalhando nesta conversa…")).toBeVisible();
+		await expect(page.getByText("Abrindo o site")).toBeVisible();
 		const after = await page.getByTestId("composer").boundingBox();
 		expect(after).toEqual(before);
 	} finally {
@@ -546,7 +546,7 @@ test("a running notice is a row of its own: a focused transcript control is not 
 	await send(other, "Assistente está trabalhando? de novo");
 	await expect(other.getByText("Abrindo o site")).toHaveCount(2);
 	try {
-		await page.goto("/plain/");
+		await page.goto("/plain/?poll");
 		await openSidebar(page);
 		await page.getByRole("link", { name: `Quanto fica a Unidade A? ${words}` }).click();
 		await expect(page.getByText("Assistente ainda está trabalhando nesta conversa…")).toBeVisible();
@@ -633,35 +633,40 @@ test("a tab closed mid-turn: the reopened conversation shows the answer without 
 	await page.goto("/plain/");
 	await openSidebar(page);
 	await page.getByRole("link", { name: words }).click();
-	await expect(page.getByRole("status").filter({ hasText: "ainda está trabalhando" })).toBeVisible();
+	// Live at once: the question, and the tool that is running.
+	await expect(page.locator("[data-slot=bubble-content]")).toHaveText([words]);
+	await expect(page.getByText("Abrindo o site")).toBeVisible();
+	await expect(page.getByRole("status").filter({ hasText: "ainda está trabalhando" })).toHaveCount(0);
 	await expect(page.getByText("Pronto: a Unidade A está livre nessas datas.")).toBeVisible({ timeout: 15_000 });
 	await expect(page.getByRole("status").filter({ hasText: "ainda está trabalhando" })).toHaveCount(0);
 	await expect(composer(page)).toBeEnabled();
 	expect(sent).toBe(0);
 });
 
-test("a conversation reopened while it runs can be stopped, with the run id from its history", async ({
-	page,
-}, testInfo) => {
-	const words = `reaberta ${testInfo.project.name} e-2e`;
-	const other = await page.context().newPage();
-	await other.goto("/plain/");
-	await send(other, `Assistente está trabalhando? ${words}`);
-	await expect(other.getByText("Abrindo o site")).toBeVisible();
-	try {
-		await page.goto("/plain/");
-		await openSidebar(page);
-		await page.getByRole("link", { name: `Assistente está trabalhando? ${words}` }).click();
-		const notice = page.getByRole("status").filter({ hasText: "ainda está trabalhando" });
-		await expect(notice).toBeVisible();
-		const stopped = page.waitForResponse((response) => response.url().endsWith("/stop"));
-		await notice.getByRole("button", { name: "Parar", exact: true }).click();
-		expect(await (await stopped).json()).toEqual({ stopped: true });
-		await expect(composer(page)).toBeEnabled();
-	} finally {
-		await expect(composer(other)).toBeEnabled();
-	}
-});
+for (const mode of ["", "?poll"])
+	test(`a conversation reopened while it runs can be stopped, with the run id from its history${mode}`, async ({
+		page,
+	}, testInfo) => {
+		const words = `reaberta ${testInfo.project.name} e-2e`;
+		const other = await page.context().newPage();
+		await other.goto("/plain/");
+		await send(other, `Assistente está trabalhando? ${words}`);
+		await expect(other.getByText("Abrindo o site")).toBeVisible();
+		try {
+			await page.goto(`/plain/${mode}`);
+			await openSidebar(page);
+			await page.getByRole("link", { name: `Assistente está trabalhando? ${words}` }).click();
+			const notice = page.getByRole("status").filter({ hasText: "ainda está trabalhando" });
+			if (mode) await expect(notice).toBeVisible();
+			else await expect(page.getByText("Abrindo o site")).toBeVisible();
+			const stopped = page.waitForResponse((response) => response.url().endsWith("/stop"));
+			await (mode ? notice : page).getByRole("button", { name: "Parar", exact: true }).click();
+			expect(await (await stopped).json()).toEqual({ stopped: true });
+			await expect(composer(page)).toBeEnabled();
+		} finally {
+			await expect(composer(other)).toBeEnabled();
+		}
+	});
 
 test("on a phone, a row menu does not come back with the sheet", async ({ page }, testInfo) => {
 	test.skip(testInfo.project.name !== "mobile", "the sidebar is a sheet only on a phone");

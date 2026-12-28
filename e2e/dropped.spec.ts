@@ -41,7 +41,7 @@ function countSent(page: Page) {
 for (const words of ["queda", "fim calado"])
 	test(`an answer cut in the middle is completed from the history (${words})`, async ({ page }) => {
 		const sent = countSent(page);
-		await page.goto("/plain/");
+		await page.goto("/plain/?poll");
 		await send(page, words);
 		await expect(working(page)).toBeVisible();
 		await expect(page.getByText("não conseguiu terminar")).toHaveCount(0);
@@ -51,6 +51,55 @@ for (const words of ["queda", "fim calado"])
 		await expect(composer(page)).toBeEnabled();
 		expect(sent).toEqual([words]);
 	});
+
+for (const words of ["queda", "fim calado"])
+	test(`an answer cut in the middle goes on live (${words})`, async ({ page }) => {
+		const sent = countSent(page);
+		const notices: string[] = [];
+		await page.exposeFunction("noticed", (text: string) => notices.push(text));
+		await page.goto("/plain/");
+		await page.evaluate(() => {
+			new MutationObserver(() => {
+				const notice = [...document.querySelectorAll("[role=status],[role=alert]")].find((element) =>
+					/ainda está trabalhando|conexão caiu/.test(element.textContent ?? ""),
+				);
+				if (notice) (window as unknown as { noticed(text: string): void }).noticed(notice.textContent ?? "");
+			}).observe(document.body, { childList: true, subtree: true });
+		});
+		const followed = page.waitForResponse((response) => response.url().includes("/stream?run="));
+		await send(page, words);
+		expect((await followed).status()).toBe(200);
+		await expect(answer(page)).toContainText(/A Unidade A está livre\s*$/);
+		await expect(page.getByRole("button", { name: "Parar", exact: true })).toBeVisible();
+		await expect(answer(page)).toContainText(FULL);
+		await expect(answer(page).getByText("A Unidade A está")).toHaveCount(1);
+		await expect(composer(page)).toBeEnabled();
+		await expect(bubbles(page)).toHaveText([words]);
+		expect(sent).toEqual([words]);
+		expect(notices).toEqual([]);
+	});
+
+test("back in the tab, a stream that went silent is followed again while the turn runs", async ({ page }) => {
+	await page.goto("/plain/");
+	await send(page, "parada");
+	await expect(answer(page)).toContainText("A Unidade A está");
+	const followed = page.waitForResponse((response) => response.url().includes("/stream?run="));
+	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	expect((await followed).status()).toBe(200);
+	await expect(answer(page)).toContainText(FULL);
+	await expect(composer(page)).toBeEnabled();
+});
+
+test("a turn that cannot be followed says it is working, and its answer comes from the history", async ({ page }) => {
+	await page.route("**/api/full/threads/*/stream?*", (route) => route.fulfill({ status: 502, body: "" }));
+	await page.goto("/plain/");
+	await send(page, "queda");
+	await expect(working(page)).toBeVisible();
+	await expect(answer(page)).toContainText(FULL);
+	await expect(working(page)).toHaveCount(0);
+	await expect(dropped(page)).toHaveCount(0);
+	await expect(composer(page)).toBeEnabled();
+});
 
 test("the history is asked again while the connection is still down", async ({ page }) => {
 	await page.route(HISTORY, (route) => route.abort());

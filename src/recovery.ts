@@ -14,6 +14,15 @@ export function hasTurn(history: UIMessage[], before: UIMessage[], text: string)
 	return said(history) > said(before);
 }
 
+/** The conversation up to the question being answered, to replay its answer onto: what is on screen when it has it. */
+export function beforeAnswer(shown: UIMessage[], stored: UIMessage[]) {
+	const upToQuestion = (messages: UIMessage[]) =>
+		messages.slice(0, messages.map((message) => message.role).lastIndexOf("user") + 1);
+	const local = upToQuestion(shown);
+	const history = upToQuestion(stored);
+	return history.length && textOf(local.at(-1)) !== textOf(history.at(-1)) ? history : local;
+}
+
 /** Both show the same answer, whatever their ids. */
 export function sameAnswer(a: UIMessage | undefined, b: UIMessage | undefined) {
 	const shown = (message: UIMessage | undefined) =>

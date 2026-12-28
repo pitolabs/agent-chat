@@ -143,7 +143,9 @@ function cut(stream: ReadableStream<UIMessageChunk>, how: "break" | "close" | "h
 export function fakeBackend(minimal = false): (req: Request) => Promise<Response> {
 	const delay = 150;
 	const threads = new Map<string, Thread>();
-	let current: { thread: string; run: string; controller: AbortController } | undefined;
+	let current:
+		| { thread: string; run: string; controller: AbortController; live: ReadableStream<UIMessageChunk> }
+		| undefined;
 	let counter = 0;
 
 	function script(text: string, last: UIMessage, signal: AbortSignal, release: () => void) {
@@ -481,13 +483,14 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 			}
 
 			const controller = new AbortController();
-			const run = { thread: thread.id, run: crypto.randomUUID(), controller };
-			if (!minimal) current = run;
-			else req.signal.addEventListener("abort", () => controller.abort(), { once: true });
+			const runId = crypto.randomUUID();
+			if (minimal) req.signal.addEventListener("abort", () => controller.abort(), { once: true });
 			const release = () => {
-				if (current === run) current = undefined;
+				if (current?.run === runId) current = undefined;
 			};
-			const [forResponse, forStore] = script(text, last, controller.signal, release).tee();
+			const [forResponse, rest] = script(text, last, controller.signal, release).tee();
+			const [forStore, live] = rest.tee();
+			if (!minimal) current = { thread: thread.id, run: runId, controller, live };
 			// Like the real API: the run ends and is stored whether or not the browser is still reading.
 			void (async () => {
 				let reply: UIMessage | undefined;
@@ -504,17 +507,29 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 							? cut(forResponse, "hang")
 							: forResponse,
 				keepAliveMs: 15_000,
-				headers: { "x-agent-chat-run": run.run },
+				headers: { "x-agent-chat-run": runId },
 			});
 		}
 
-		const match = /^\/threads\/([^/]+)(\/messages|\/stop)?$/.exec(path);
+		const match = /^\/threads\/([^/]+)(\/messages|\/stream|\/stop)?$/.exec(path);
 		if (match) {
 			const [, id = "", action] = match;
 			if (!THREAD_ID.test(id)) return fail("not_found", 404);
 			const thread = threads.get(id);
 			const running = current?.thread === id;
 
+			if (req.method === "GET" && action === "/stream") {
+				if (!current || current.thread !== id || current.run !== url.searchParams.get("run"))
+					return new Response(null, { status: 204 });
+				// The branch kept aside holds the turn from its beginning: each reader takes a copy.
+				const [stream, live] = current.live.tee();
+				current.live = live;
+				return createUIMessageStreamResponse({
+					stream,
+					keepAliveMs: 15_000,
+					headers: { "x-agent-chat-run": current.run },
+				});
+			}
 			if (req.method === "GET" && action === "/messages") {
 				if (thread?.title.includes("carregando")) await sleep(2500, req.signal);
 				const messages = (thread?.messages ?? []).map((m) => ({
