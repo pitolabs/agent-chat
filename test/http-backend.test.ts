@@ -169,6 +169,7 @@ describe("questions", () => {
 	test.each([
 		["chosen options and a written one", { answer: { selected: ["Azul"], text: "Verde" } }],
 		["a written answer", { answer: { text: "Verde" } }],
+		["a form's answers, one left blank", { answers: [{ selected: ["Azul"] }, null, { text: "Verde" }] }],
 		["a skip", { skip: true }],
 	])("a continuation posts only the conversation, the call and %s", async (_, action) => {
 		const chat = await waiting({ questions: true });
@@ -186,9 +187,13 @@ describe("questions", () => {
 			body: { ...call, ...extra, skip: false, answer: { selected: ["Azul"], approved: true } },
 		});
 		await chat.sendMessage(undefined, { body: { ...call, ...extra, skip: true, answer: { text: "Verde" } } });
+		await chat.sendMessage(undefined, {
+			body: { ...call, ...extra, answers: [{ text: "Verde", approved: true }, null] },
+		});
 
 		expect(sent(1)).toStrictEqual({ id: "conversa-1", ...call, answer: { selected: ["Azul"] } });
 		expect(sent(2)).toStrictEqual({ id: "conversa-1", ...call, skip: true });
+		expect(sent(3)).toStrictEqual({ id: "conversa-1", ...call, answers: [{ text: "Verde" }, null] });
 	});
 
 	test("a client without questions does not announce the capability", async () => {

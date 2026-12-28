@@ -13,7 +13,8 @@
 //   anything else -> two sentences.
 // Questions, only on the full backend and for a POST with "X-Agent-Questions: 1" (without it: "anything else"):
 //   "entrevista" -> a single choice, then a multiple choice, then "Anotado: <answer> · <answer>." ("sem resposta" for a
-//   skipped one); with "devagar" the first question takes 3 s; "pergunta aberta" -> one question without options.
+//   skipped one); with "devagar" the first question takes 3 s; "pergunta aberta" -> one question without options;
+//   "formulário" -> three questions in one form, then "Anotado: …" the same way.
 // Contract of the run id: /chat answers with the header x-agent-chat-run (a uuid naming that turn), the history and the
 // thread list carry it for the person's own running turn, and POST /threads/:id/stop needs {"run": "<uuid>"} (400
 // without) and answers {"stopped":true} only while that run is the one running in that thread.
@@ -62,12 +63,27 @@ const LONG_DRAFT = [
 const SHORT_DRAFT = "Olá! O check-in é a partir das 15h.\n\nQualquer dúvida, é só chamar.";
 const OPEN_QUESTION: Question[] = [{ question: "O que mais devemos considerar?" }];
 
+const FORM: Question[] = [
+	{
+		question: "Quanto tempo de uso tinha a cadeira?",
+		options: [{ label: "Menos de 1 ano" }, { label: "1 ano" }, { label: "2 anos ou mais" }],
+	},
+	{
+		question: "Quais comprovantes você tem?",
+		selectionMode: "multi_select",
+		options: [{ label: "Recibo" }, { label: "Nota fiscal" }, { label: "Fotos" }],
+	},
+	{ question: "Qual valor devemos pedir?" },
+];
+
 /** A run suspended on a question: the assistant message it is writing and what was answered so far. */
 interface Pending {
 	runId: string;
 	toolCallId: string;
 	message: UIMessage;
 	questions: Question[];
+	/** All the questions in one call, answered together. */
+	form: boolean;
 	answers: string[];
 }
 
@@ -118,6 +134,12 @@ function answerOf({ options, selectionMode }: Question, answer: unknown): string
 	const values: string[] = text === undefined ? selected : [...selected, text.trim()];
 	if (selectionMode === "multi_select") return values.length ? values : undefined;
 	return values.length === 1 ? values[0] : undefined;
+}
+
+/** One value per question of a form, null for one left blank; undefined unless at least one is answered. */
+function formAnswers(questions: Question[], answers: unknown) {
+	if (!Array.isArray(answers) || answers.length !== questions.length || answers.every((a) => a === null)) return;
+	return questions.map((question, i) => (answers[i] === null ? null : answerOf(question, answers[i])));
 }
 
 /** What the browser gets of a run that goes on without it: a few words, then the connection breaks, closes or hangs. */
@@ -338,7 +360,7 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 	/** Suspends the run on its next question, in the stored message and in the stream. */
 	function ask(pending: Pending, chunks: UIMessageChunk[]) {
 		const toolCallId = `call_${++counter}`;
-		const input = pending.questions[pending.answers.length];
+		const input = pending.form ? { questions: pending.questions } : pending.questions[pending.answers.length];
 		const data = { runId: pending.runId, toolCallId, toolName: "ask_user", suspendPayload: input };
 		pending.toolCallId = toolCallId;
 		// Like a history rebuilt from memory: the stored data part has no id.
@@ -353,9 +375,9 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 	}
 
 	/** Takes the answer (none: skipped) and goes on to the next question or to the end of the run. */
-	function resume(thread: Thread, pending: Pending, answer?: string | string[]) {
-		const { toolCallId, message } = pending;
-		const output = answer === undefined ? { skipped: true } : { answer };
+	function resume(thread: Thread, pending: Pending, answers?: (string | string[] | null)[]) {
+		const { toolCallId, message, form, questions } = pending;
+		const output = !answers ? { skipped: true } : form ? { answers } : { answer: answers[0] };
 		const chunks: UIMessageChunk[] = [];
 		message.parts = message.parts.map((part) => {
 			if (part.type === "tool-ask_user" && "toolCallId" in part && part.toolCallId === toolCallId)
@@ -368,7 +390,8 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 			return { ...part, data: resumed };
 		});
 		chunks.push({ type: "tool-output-available", toolCallId, output });
-		pending.answers.push(answer === undefined ? "sem resposta" : [answer].flat().join(", "));
+		for (const answer of answers ?? (form ? questions.map(() => null) : [null]))
+			pending.answers.push(answer === null ? "sem resposta" : [answer].flat().join(", "));
 		if (pending.answers.length < pending.questions.length) ask(pending, chunks);
 		else {
 			const text = `Anotado: ${pending.answers.join(" · ")}.`;
@@ -422,17 +445,21 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 			}
 			const questions = !minimal && req.headers.get("x-agent-questions") === "1";
 			if ("toolCallId" in body) {
-				const { id, runId, toolCallId, answer, skip, ...rest } = body;
-				const skipped = skip === true && answer === undefined;
+				const { id, runId, toolCallId, answer, answers, skip, ...rest } = body;
+				const skipped = skip === true && answer === undefined && answers === undefined;
 				if (!questions || Object.keys(rest).length || (!skipped && skip !== undefined)) return fail("invalid", 400);
 				const thread = threads.get(String(id));
 				const pending = thread?.pending;
 				if (!thread || !pending || pending.runId !== runId || pending.toolCallId !== toolCallId)
 					return fail("not_pending", 409);
-				const value = skipped ? undefined : answerOf(pending.questions[pending.answers.length], answer);
-				if (!skipped && value === undefined) return fail("invalid", 400);
+				const values = skipped
+					? undefined
+					: pending.form
+						? formAnswers(pending.questions, answers)
+						: [answerOf(pending.questions[pending.answers.length], answer)];
+				if (!skipped && !values?.every((value) => value !== undefined)) return fail("invalid", 400);
 				thread.updatedAt = new Date();
-				return replay(pending, resume(thread, pending, value), delay, req.signal);
+				return replay(pending, resume(thread, pending, values as (string | string[] | null)[]), delay, req.signal);
 			}
 			const messages = Array.isArray(body.messages) ? (body.messages as UIMessage[]) : [];
 			const last = messages.at(-1);
@@ -466,13 +493,16 @@ export function fakeBackend(minimal = false): (req: Request) => Promise<Response
 				? INTERVIEW
 				: lower.includes("pergunta aberta")
 					? OPEN_QUESTION
-					: undefined;
+					: lower.includes("formulário")
+						? FORM
+						: undefined;
 			if (questions && asked) {
 				const pending: Pending = {
 					runId: crypto.randomUUID(),
 					toolCallId: "",
 					message: { id: `reply-${++counter}`, role: "assistant", parts: [] },
 					questions: asked,
+					form: asked === FORM,
 					answers: [],
 				};
 				const chunks: UIMessageChunk[] = [];

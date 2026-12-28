@@ -21,6 +21,8 @@ function buildLabels(name: string) {
 		skip: "Pular",
 		skipped: "Pulada",
 		sendAnswer: "Enviar resposta",
+		sendAnswers: "Enviar respostas",
+		unanswered: "Sem resposta",
 		answer: "Sua resposta",
 		multiple: "Marque uma ou mais opções.",
 		questionRetry: "Não foi possível confirmar a resposta. Confira a conversa antes de tentar novamente.",

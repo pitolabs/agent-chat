@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 // The scripted questions of playground/fake-backend.ts: "entrevista" asks a single then a multiple choice,
-// "pergunta aberta" asks for free text.
+// "pergunta aberta" asks for free text, "formulário" asks three questions at once.
 
 const FIRST = "Qual é o objetivo principal?";
 const SECOND = "Quais áreas entram no plano?";
@@ -15,6 +15,7 @@ const radio = (page: Page, name: string) => page.getByRole("radio", { name: new 
 const checkbox = (page: Page, name: string) => page.getByRole("checkbox", { name: new RegExp(`^${name}`) });
 const answerField = (page: Page) => page.getByRole("textbox", { name: "Sua resposta" });
 const submit = (page: Page) => page.getByRole("button", { name: "Enviar resposta", exact: true });
+const submitForm = (page: Page) => page.getByRole("button", { name: "Enviar respostas", exact: true });
 const skip = (page: Page) => page.getByRole("button", { name: "Pular", exact: true });
 
 /** Every chat POST of a page: what it sent and whether it announced support for questions. */
@@ -28,7 +29,8 @@ function chatRequests(page: Page) {
 }
 
 /** A continuation's whole body: no messages, no title. */
-const continuation = (action: { answer: { selected?: string[]; text?: string } } | { skip: true }) => ({
+type Reply = { selected?: string[]; text?: string };
+const continuation = (action: { answer: Reply } | { answers: (Reply | null)[] } | { skip: true }) => ({
 	id: expect.stringMatching(/^app-/),
 	runId: expect.any(String),
 	toolCallId: expect.any(String),
@@ -124,6 +126,45 @@ test("Outro alone answers a single and a multiple choice", async ({ page }) => {
 		continuation({ answer: { text: "Abrir uma filial" } }),
 		continuation({ answer: { text: "Atendimento" } }),
 	]);
+});
+
+test("a form asks everything at once and is answered in one go, with blanks allowed", async ({ page }) => {
+	const sent = chatRequests(page);
+	await start(page, "formulário");
+	await expect(card(page, "pending")).toHaveCount(1);
+	await expect(card(page, "pending").getByRole("group", { name: /cadeira|comprovantes|valor/ })).toHaveCount(3);
+	await expect(submitForm(page)).toBeDisabled();
+	await radio(page, "1 ano").check();
+	await expect(submitForm(page)).toBeEnabled();
+	// "Outro" chosen and not written is half an answer.
+	await checkbox(page, "Outro").check();
+	await expect(submitForm(page)).toBeDisabled();
+	await checkbox(page, "Outro").uncheck();
+	// Enter does not send a form with blanks; the button does.
+	await answerField(page).fill("R$ 99,90");
+	await answerField(page).press("Enter");
+	await expect(card(page, "pending")).toBeVisible();
+	expect(sent).toHaveLength(1);
+	await submitForm(page).click();
+
+	await expect(page.getByText("Anotado: 1 ano · sem resposta · R$ 99,90.")).toBeVisible();
+	await expect(card(page, "answered")).toHaveCount(1);
+	await expect(card(page, "answered")).toContainText("Sem resposta");
+	expect(sent[1].body).toEqual(continuation({ answers: [{ selected: ["1 ano"] }, null, { text: "R$ 99,90" }] }));
+	await page.reload();
+	await expect(card(page, "answered")).toContainText("R$ 99,90");
+	await expect(page.getByRole("radio")).toHaveCount(0);
+});
+
+test("a form can be skipped whole, also after a reload", async ({ page }) => {
+	const sent = chatRequests(page);
+	await start(page, "formulário");
+	await page.reload();
+	await expect(card(page, "pending")).toBeVisible();
+	await skip(page).click();
+	await expect(page.getByText("Anotado: sem resposta · sem resposta · sem resposta.")).toBeVisible();
+	await expect(card(page, "skipped")).toHaveCount(1);
+	expect(sent[1].body).toEqual(continuation({ skip: true }));
 });
 
 test("a question without options takes free text, not blanks", async ({ page }) => {
@@ -301,6 +342,19 @@ for (const scheme of ["light", "dark"] as const) {
 		await skip(page).click();
 		await expect(card(page, "skipped")).toBeVisible();
 		await serious();
+	});
+}
+
+for (const scheme of ["light", "dark"] as const) {
+	test(`a form fits the screen and passes axe (${scheme})`, async ({ page }) => {
+		await page.emulateMedia({ colorScheme: scheme });
+		await start(page, "formulário");
+		await radio(page, "Outro").check();
+		await page.waitForTimeout(500); // colours at rest
+		const { violations } = await new AxeBuilder({ page }).analyze();
+		expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+		expect(overflow).toBeLessThanOrEqual(0);
 	});
 }
 

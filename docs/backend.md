@@ -16,7 +16,7 @@ Return the AI SDK UI message stream with HTTP 200. This **accepts** the turn, be
 
 ## Questions
 
-The agent can stop to ask one question, answered with clickable options or free text, or skipped. This is off by default. Turn it on in both places:
+The agent can stop to ask one question, or several in one form, answered with clickable options or free text, or skipped. This is off by default. Turn it on in both places:
 
 ```ts
 const backend = httpBackend({ base: "/api", questions: true });
@@ -30,7 +30,7 @@ const config = { agent, backend, features: { questions: true } };
 
 The question is a call to the `ask_user` tool, in the AI SDK UI message stream:
 
-1. `tool-input-available` with `toolName: "ask_user"` and `input: { question, options?, selectionMode? }`. Each option is `{ label, description?, recommended? }`; `selectionMode` is `"single_select"` (default) or `"multi_select"`. Without `options`, the answer is free text.
+1. `tool-input-available` with `toolName: "ask_user"` and `input: { question, options?, selectionMode? }`. Each option is `{ label, description?, recommended? }`; `selectionMode` is `"single_select"` (default) or `"multi_select"`. Without `options`, the answer is free text. For a form, `input` is `{ questions: [...] }`, each item in that same shape.
 2. `data-tool-call-suspended` with `id` set to the `toolCallId` and `data: { runId, toolCallId, toolName: "ask_user", suspendPayload }`, where `suspendPayload` is the same object as `input`. Then end the stream; nothing stays open while the person decides.
 
 ### Continue
@@ -45,15 +45,21 @@ The card calls `sendMessage(undefined, { body })` with `{ runId, toolCallId, ans
 {"id":"thread-1","runId":"run-1","toolCallId":"call-1","skip":true}
 ```
 
+A form sends `answers` instead of `answer`: one item per question, in order, `null` for one left blank (never all of them). `skip` skips the whole form.
+
+```json
+{"id":"thread-1","runId":"run-1","toolCallId":"call-1","answers":[{"selected":["Monthly"]},null,{"text":"R$ 99"}]}
+```
+
 Keep the schema strict. Check that the thread belongs to the caller and that this run and call are still waiting, validate the answer against the question you stored, and resume that run once. Answer 409 if the question is no longer pending.
 
-The resumed stream repeats `data-tool-call-suspended` with `data.resumed: true`, then sends `tool-output-available` with `output: { answer: string | string[] }` or `{ skipped: true }`. It may ask another question, the same way, before it finishes.
+The resumed stream repeats `data-tool-call-suspended` with `data.resumed: true`, then sends `tool-output-available` with `output: { answer: string | string[] }` or `{ skipped: true }`; for a form, `{ answers: (string | string[] | null)[] }`. It may ask another question, the same way, before it finishes.
 
 ### History
 
-The chat reloads `GET /threads/{id}/messages` after every continuation and takes it as authoritative. While a question waits, return `running: false` and keep its `data-tool-call-suspended` part; once answered or skipped, return the call with its output.
+The chat reloads `GET /threads/{id}/messages` after every continuation and takes it as authoritative. While a question waits, return `running: false` and keep its `data-tool-call-suspended` part; once answered or skipped, return the call with its output. If the run behind a waiting question is gone, add a `data-question-expired` part with `data: { toolCallId, message? }` after the call, so the conversation is not blocked.
 
-The card's labels are Portuguese: `Enviar resposta`, `Pular`, `Outro`, `Recomendada` and `Pulada` (a skipped question); the text field is named `Sua resposta`. Override them with `labels`.
+The card's labels are Portuguese: `Enviar resposta`, `Enviar respostas` and `Sem resposta` (a form), `Pular`, `Outro`, `Recomendada` and `Pulada` (a skipped question); the text field is named `Sua resposta`. Override them with `labels`.
 
 With your own transport, `questionContinuation(body)` returns the allowed continuation fields, or `undefined` when `body` has no `runId`. Send the capability header yourself:
 

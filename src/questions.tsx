@@ -7,13 +7,17 @@ import { Button } from "./ui/button.tsx";
 type Choice = { label: string; description?: string; recommended?: boolean };
 type Prompt = { question: string; options?: Choice[]; selectionMode?: "single_select" | "multi_select" };
 type Address = { runId: string; toolCallId: string };
-export type QuestionReply = Address & ({ answer: { selected?: string[]; text?: string } } | { skip: true });
-export type Question = Prompt & { messageId: string; toolCallId: string } & (
-		| { state: "pending"; runId: string }
-		| { state: "answered"; answer: string | string[] }
-		| { state: "skipped" }
-		| { state: "expired"; notice?: string }
-	);
+type Reply = { selected?: string[]; text?: string };
+type Answer = string | string[];
+/** `answers` replies to a form, in the order of its questions; null for one left blank. */
+export type QuestionReply = Address & ({ answer: Reply } | { answers: (Reply | null)[] } | { skip: true });
+/** One wait of the agent: a single question, or a form of several (`form`) answered together. */
+export type Question = { questions: Prompt[]; form: boolean; messageId: string; toolCallId: string } & (
+	| { state: "pending"; runId: string }
+	| { state: "answered"; answers: (Answer | null)[] }
+	| { state: "skipped" }
+	| { state: "expired"; notice?: string }
+);
 type Part = UIMessage["parts"][number];
 export function isQuestionTool(p: Part) {
 	return p.type === "tool-ask_user" || (p.type === "dynamic-tool" && p.toolName === "ask_user");
@@ -31,26 +35,41 @@ function promptOf(value: unknown): Prompt | undefined {
 		return;
 	return p;
 }
+function promptsOf(value: unknown): Pick<Question, "questions" | "form"> | undefined {
+	const list = (value as { questions?: unknown } | undefined)?.questions;
+	if (list === undefined) {
+		const prompt = promptOf(value);
+		return prompt && { questions: [prompt], form: false };
+	}
+	if (!Array.isArray(list) || !list.length) return;
+	const questions = list.map(promptOf);
+	return questions.every((q) => q !== undefined) ? { questions, form: true } : undefined;
+}
+const isAnswer = (value: unknown): value is Answer =>
+	typeof value === "string" || (Array.isArray(value) && value.every((v) => typeof v === "string"));
+function answersOf(output: unknown, { questions, form }: Pick<Question, "questions" | "form">) {
+	const { answer, answers } = (output ?? {}) as { answer?: unknown; answers?: unknown };
+	if (!form) return isAnswer(answer) ? [answer] : undefined;
+	if (!Array.isArray(answers) || answers.length !== questions.length) return;
+	return answers.every((a) => a === null || isAnswer(a)) ? (answers as (Answer | null)[]) : undefined;
+}
 // Tool inputs are not waits. Results win over stale suspension events, even without a data-part id.
 export function questionsOf(message: UIMessage): Question[] {
 	if (message.role !== "assistant") return [];
 	const byCall = new Map<string, Question>();
-	const inputs = new Map<string, Prompt>();
+	const inputs = new Map<string, Pick<Question, "questions" | "form">>();
 	const resumed = new Set<string>();
 	for (const part of message.parts) {
 		if (isToolUIPart(part) && isQuestionTool(part)) {
-			const input = promptOf(part.input);
+			const input = promptsOf(part.input);
 			if (!input) continue;
 			const { toolCallId } = part;
 			inputs.set(toolCallId, input);
-			const result = part.output as { answer?: unknown; skipped?: boolean } | undefined;
+			const result = part.output as { skipped?: boolean } | undefined;
+			const answers = answersOf(result, input);
 			const common = { ...input, toolCallId, messageId: message.id };
 			if (result?.skipped === true) byCall.set(toolCallId, { ...common, state: "skipped" });
-			else if (
-				typeof result?.answer === "string" ||
-				(Array.isArray(result?.answer) && result.answer.every((v) => typeof v === "string"))
-			)
-				byCall.set(toolCallId, { ...common, state: "answered", answer: result.answer });
+			else if (answers) byCall.set(toolCallId, { ...common, state: "answered", answers });
 			else if (part.state === "output-available" || part.state === "output-error")
 				byCall.set(toolCallId, { ...common, state: "expired" });
 		} else if (part.type === "data-tool-call-suspended") {
@@ -64,7 +83,7 @@ export function questionsOf(message: UIMessage): Question[] {
 				if (prev?.state === "pending" && prev.runId === runId) byCall.delete(toolCallId);
 				continue;
 			}
-			const input = promptOf(data.suspendPayload);
+			const input = promptsOf(data.suspendPayload);
 			if (input && !prev && !resumed.has(JSON.stringify([runId, toolCallId])))
 				byCall.set(toolCallId, { ...input, state: "pending", runId, toolCallId, messageId: message.id });
 		} else if (part.type === "data-question-expired") {
@@ -85,6 +104,77 @@ export function questionsOf(message: UIMessage): Question[] {
 const defaults = defaultLabels("");
 type Pending = Extract<Question, { state: "pending" }>;
 const keyOf = (question: Pending) => JSON.stringify([question.runId, question.toolCallId]);
+type Draft = { selected: string[]; other: boolean; input: string };
+const textOf = (draft: Draft) => (draft.other ? draft.input.trim() : "");
+const isBlank = (draft: Draft, prompt: Prompt) =>
+	!draft.selected.length && !textOf(draft) && (!draft.other || !prompt.options?.length);
+function isValid(draft: Draft) {
+	const text = textOf(draft);
+	return draft.other ? !!text && !draft.selected.includes(text) : draft.selected.length > 0;
+}
+function replyOf(draft: Draft): Reply {
+	const text = textOf(draft);
+	return { ...(draft.selected.length ? { selected: draft.selected } : {}), ...(text ? { text } : {}) };
+}
+function PromptFields({
+	prompt: { question, options, selectionMode },
+	draft,
+	labels,
+	onChange,
+}: {
+	prompt: Prompt;
+	draft: Draft;
+	labels: Labels;
+	onChange: (draft: Draft) => void;
+}) {
+	const name = useId();
+	const multi = selectionMode === "multi_select";
+	const { selected, other, input } = draft;
+	function toggle(label: string | undefined, checked: boolean) {
+		if (label === undefined) onChange({ ...draft, other: checked, selected: multi ? selected : [] });
+		else if (!multi) onChange({ ...draft, other: false, selected: [label] });
+		else onChange({ ...draft, selected: checked ? [...selected, label] : selected.filter((s) => s !== label) });
+	}
+	return (
+		<fieldset className="min-w-0">
+			<legend className="w-full text-base font-semibold leading-snug">{question}</legend>
+			{multi && <p className="mt-1 text-sm text-muted-foreground">{labels.multiple}</p>}
+			<div className="mt-3 grid gap-2">
+				{!!options?.length &&
+					[...options, undefined].map((o, i) => (
+						<label
+							key={o?.label ?? i}
+							className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border px-3 py-2.5 hover:bg-muted/60 has-checked:border-primary has-checked:bg-primary/5 focus-within:ring-2 focus-within:ring-ring"
+						>
+							<input
+								className="mt-0.5 size-4 shrink-0 accent-primary"
+								name={name}
+								type={multi ? "checkbox" : "radio"}
+								checked={o ? selected.includes(o.label) : other}
+								onChange={(e) => toggle(o?.label, e.target.checked)}
+							/>
+							<span className="min-w-0 text-sm">
+								<span className="font-medium">{o?.label ?? labels.other}</span>
+								{o?.recommended === true && (
+									<span className="ml-2 inline-block text-xs font-medium text-primary">{labels.recommended}</span>
+								)}
+								{o?.description && <span className="mt-0.5 block text-sm text-muted-foreground">{o.description}</span>}
+							</span>
+						</label>
+					))}
+				{other && (
+					<input
+						className="min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						aria-label={labels.answer}
+						placeholder={labels.answer}
+						value={input}
+						onChange={(e) => onChange({ ...draft, input: e.target.value })}
+					/>
+				)}
+			</div>
+		</fieldset>
+	);
+}
 function AnswerForm({
 	question: q,
 	labels,
@@ -96,77 +186,45 @@ function AnswerForm({
 	disabled: boolean;
 	onReply: (value: QuestionReply) => void;
 }) {
-	const name = useId();
 	const form = useRef<HTMLFormElement>(null);
-	const [selected, setSelected] = useState<string[]>([]);
-	const [other, setOther] = useState(!q.options?.length);
-	const [input, setInput] = useState("");
-	const multi = q.selectionMode === "multi_select";
+	const [drafts, setDrafts] = useState<Draft[]>(() =>
+		q.questions.map(({ options }) => ({ selected: [], other: !options?.length, input: "" })),
+	);
 	const target = { runId: q.runId, toolCallId: q.toolCallId };
-	const text = other ? input.trim() : "";
-	const valid = other ? !!text && !selected.includes(text) : selected.length > 0;
+	const complete = drafts.every(isValid);
+	// A form may leave questions blank, but not all of them and none half answered ("Outro" without its text).
+	const valid = q.form
+		? drafts.some(isValid) && drafts.every((d, i) => isValid(d) || isBlank(d, q.questions[i]))
+		: complete;
 	useEffect(() => {
 		if (!disabled) form.current?.querySelector<HTMLInputElement>("input:checked,input:not([type=hidden])")?.focus();
 	}, [disabled]);
-	function toggle(label: string | undefined, checked: boolean) {
-		if (label === undefined) {
-			setOther(checked);
-			if (!multi) setSelected([]);
-			return;
-		}
-		if (!multi) {
-			setOther(false);
-			setSelected([label]);
-			return;
-		}
-		setSelected((prev) => (checked ? [...prev, label] : prev.filter((s) => s !== label)));
-	}
 	return (
 		<form
 			ref={form}
+			onKeyDown={(e) => {
+				// Enter in one field must not send a form that still has blank questions.
+				if (e.key === "Enter" && e.target instanceof HTMLInputElement && !complete) e.preventDefault();
+			}}
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (!disabled && valid)
-					onReply({ ...target, answer: { ...(selected.length ? { selected } : {}), ...(text ? { text } : {}) } });
+				if (disabled || !valid) return;
+				if (q.form) onReply({ ...target, answers: drafts.map((d) => (isValid(d) ? replyOf(d) : null)) });
+				else onReply({ ...target, answer: replyOf(drafts[0]) });
 			}}
 		>
 			<fieldset className="min-w-0" disabled={disabled}>
-				<legend className="w-full text-base font-semibold leading-snug">{q.question}</legend>
-				{multi && <p className="mt-1 text-sm text-muted-foreground">{labels.multiple}</p>}
-				<div className="mt-3 grid gap-2">
-					{!!q.options?.length &&
-						[...q.options, undefined].map((o, i) => (
-							<label
-								key={o?.label ?? i}
-								className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border px-3 py-2.5 hover:bg-muted/60 has-checked:border-primary has-checked:bg-primary/5 focus-within:ring-2 focus-within:ring-ring"
-							>
-								<input
-									className="mt-0.5 size-4 shrink-0 accent-primary"
-									name={name}
-									type={multi ? "checkbox" : "radio"}
-									checked={o ? selected.includes(o.label) : other}
-									onChange={(e) => toggle(o?.label, e.target.checked)}
-								/>
-								<span className="min-w-0 text-sm">
-									<span className="font-medium">{o?.label ?? labels.other}</span>
-									{o?.recommended === true && (
-										<span className="ml-2 inline-block text-xs font-medium text-primary">{labels.recommended}</span>
-									)}
-									{o?.description && (
-										<span className="mt-0.5 block text-sm text-muted-foreground">{o.description}</span>
-									)}
-								</span>
-							</label>
-						))}
-					{other && (
-						<input
-							className="min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
-							aria-label={labels.answer}
-							placeholder={labels.answer}
-							value={input}
-							onChange={(e) => setInput(e.target.value)}
+				<div className="grid gap-6">
+					{q.questions.map((prompt, i) => (
+						<PromptFields
+							// biome-ignore lint/suspicious/noArrayIndexKey: the questions of one wait never change
+							key={i}
+							prompt={prompt}
+							draft={drafts[i]}
+							labels={labels}
+							onChange={(draft) => setDrafts((prev) => prev.map((d, at) => (at === i ? draft : d)))}
 						/>
-					)}
+					))}
 				</div>
 				<div className="mt-3 flex flex-wrap items-center justify-end gap-2">
 					<Button
@@ -179,7 +237,7 @@ function AnswerForm({
 						{labels.skip}
 					</Button>
 					<Button className="min-h-11" type="submit" disabled={disabled || !valid}>
-						{labels.sendAnswer}
+						{q.form ? labels.sendAnswers : labels.sendAnswer}
 					</Button>
 				</div>
 			</fieldset>
@@ -209,16 +267,27 @@ export function QuestionCard({
 					<AnswerForm key={keyOf(question)} question={question} labels={labels} disabled={disabled} onReply={onReply} />
 				)
 			) : (
-				<>
-					<p className="font-semibold">{question.question}</p>
-					<div className="mt-1 whitespace-pre-wrap text-muted-foreground">
-						{question.state === "answered"
-							? [question.answer].flat().map((v) => <p key={v}>{v}</p>)
-							: question.state === "skipped"
-								? labels.skipped
-								: (question.notice ?? labels.questionExpired)}
-					</div>
-				</>
+				<div className="grid gap-3">
+					{question.questions.map((prompt, i) => {
+						const answer = question.state === "answered" ? question.answers[i] : null;
+						return (
+							// biome-ignore lint/suspicious/noArrayIndexKey: the questions of one wait never change
+							<div key={i}>
+								<p className="font-semibold">{prompt.question}</p>
+								{question.state === "answered" && (
+									<div className="mt-1 whitespace-pre-wrap text-muted-foreground">
+										{answer === null ? labels.unanswered : [answer].flat().map((v) => <p key={v}>{v}</p>)}
+									</div>
+								)}
+							</div>
+						);
+					})}
+					{question.state !== "answered" && (
+						<p className="-mt-2 whitespace-pre-wrap text-muted-foreground">
+							{question.state === "skipped" ? labels.skipped : (question.notice ?? labels.questionExpired)}
+						</p>
+					)}
+				</div>
 			)}
 		</div>
 	);
