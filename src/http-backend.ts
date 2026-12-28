@@ -10,8 +10,13 @@ export function questionContinuation(body: Record<string, unknown> | undefined) 
 	if (typeof body?.runId !== "string") return undefined;
 	const { runId, toolCallId, skip } = body;
 	if (skip === true) return { runId, toolCallId, skip };
-	const { selected, text } = (body.answer ?? {}) as Record<string, unknown>;
-	return { runId, toolCallId, answer: { selected, text } };
+	const reply = (value: unknown) => {
+		const { selected, text } = (value ?? {}) as Record<string, unknown>;
+		return { selected, text };
+	};
+	if (Array.isArray(body.answers))
+		return { runId, toolCallId, answers: body.answers.map((answer) => (answer === null ? null : reply(answer))) };
+	return { runId, toolCallId, answer: reply(body.answer) };
 }
 
 /** The browser lost the connection, before or during the answer (the AI SDK's own test for `isDisconnect`). */
