@@ -140,7 +140,7 @@ test("a form asks everything at once and is answered in one go, with blanks allo
 	await checkbox(page, "Outro").check();
 	await expect(submitForm(page)).toBeDisabled();
 	await checkbox(page, "Outro").uncheck();
-	// Enter does not send a form with blanks; the button does.
+	// Enter in a field does not send a form; the button does.
 	await answerField(page).fill("R$ 99,90");
 	await answerField(page).press("Enter");
 	await expect(card(page, "pending")).toBeVisible();
@@ -316,6 +316,51 @@ test("both questions can be answered and skipped with the keyboard", async ({ pa
 	await expect(skip(page)).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect(page.getByText("Anotado: Aumentar receita · sem resposta.")).toBeVisible();
+});
+
+test("Enter picks and moves through a form, and sends it only from the button", async ({ page }) => {
+	const sent = chatRequests(page);
+	await start(page, "formulário");
+	await radio(page, "1 ano").check();
+	await answerField(page).fill("R$ 99,90");
+	const first = checkbox(page, "Recibo");
+	const second = checkbox(page, "Nota fiscal");
+	await first.check();
+	// Every question has an answer now, and this one is still being filled in.
+	await second.focus();
+	await page.keyboard.press("Enter");
+	await expect(second).toBeChecked();
+	await radio(page, "1 ano").focus();
+	await page.keyboard.press("Enter");
+	await expect(first).toBeFocused();
+	await answerField(page).press("Enter");
+	await expect(submitForm(page)).toBeFocused();
+	expect(sent).toHaveLength(1);
+	await page.keyboard.press("Enter");
+	await expect(card(page, "answered")).toHaveCount(1);
+	expect(sent).toHaveLength(2);
+	expect(sent[1].body).toEqual(
+		continuation({ answers: [{ selected: ["1 ano"] }, { selected: ["Recibo", "Nota fiscal"] }, { text: "R$ 99,90" }] }),
+	);
+});
+
+test("Enter on Outro opens its text, and a ticked box is not a send", async ({ page }) => {
+	const sent = chatRequests(page);
+	await start(page, "entrevista");
+	await radio(page, "Outro").focus();
+	await page.keyboard.press("Enter");
+	await expect(radio(page, "Outro")).toBeChecked();
+	await page.keyboard.press("Enter");
+	await expect(answerField(page)).toBeFocused();
+	await page.keyboard.type("Abrir uma filial");
+	await page.keyboard.press("Enter");
+	await expect(card(page, "pending")).toContainText(SECOND);
+	await checkbox(page, "Compras").check();
+	await checkbox(page, "Vendas").press("Enter");
+	await expect(checkbox(page, "Vendas")).toBeChecked();
+	expect(sent).toHaveLength(2);
+	await submit(page).click();
+	await expect(page.getByText("Anotado: Abrir uma filial · Compras, Vendas.")).toBeVisible();
 });
 
 for (const scheme of ["light", "dark"] as const) {
