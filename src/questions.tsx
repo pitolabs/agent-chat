@@ -1,6 +1,6 @@
 "use client";
 import { isToolUIPart, type UIMessage } from "ai";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { defaultLabels, type Labels } from "./labels.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -120,11 +120,13 @@ function PromptFields({
 	prompt: { question, options, selectionMode },
 	draft,
 	labels,
+	enterKeyHint,
 	onChange,
 }: {
 	prompt: Prompt;
 	draft: Draft;
 	labels: Labels;
+	enterKeyHint: "next" | "send";
 	onChange: (draft: Draft) => void;
 }) {
 	const name = useId();
@@ -167,6 +169,7 @@ function PromptFields({
 						className="min-h-11 w-full min-w-0 rounded-xl border border-input bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						aria-label={labels.answer}
 						placeholder={labels.answer}
+						enterKeyHint={enterKeyHint}
 						value={input}
 						onChange={(e) => onChange({ ...draft, input: e.target.value })}
 					/>
@@ -191,21 +194,42 @@ function AnswerForm({
 		q.questions.map(({ options }) => ({ selected: [], other: !options?.length, input: "" })),
 	);
 	const target = { runId: q.runId, toolCallId: q.toolCallId };
-	const complete = drafts.every(isValid);
 	// A form may leave questions blank, but not all of them and none half answered ("Outro" without its text).
 	const valid = q.form
 		? drafts.some(isValid) && drafts.every((d, i) => isValid(d) || isBlank(d, q.questions[i]))
-		: complete;
+		: drafts.every(isValid);
 	useEffect(() => {
 		if (!disabled) form.current?.querySelector<HTMLInputElement>("input:checked,input:not([type=hidden])")?.focus();
 	}, [disabled]);
+	// Enter picks the focused option, then moves on. Only a single question is sent from its field; a form, from its button.
+	function enter(e: KeyboardEvent<HTMLFormElement>) {
+		if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+		// A key held down must not run through the questions and press the button.
+		if (e.repeat) return e.preventDefault();
+		const field = e.target;
+		if (!(field instanceof HTMLInputElement)) return;
+		if (field.type === "checkbox" || (field.type === "radio" && !field.checked)) {
+			e.preventDefault();
+			field.click();
+			return;
+		}
+		const group = field.closest("fieldset");
+		if (!group) return;
+		const other = field.type === "radio" && group.querySelector<HTMLInputElement>("input:not([type=radio])");
+		if (!other && !q.form) return;
+		e.preventDefault();
+		if (other) return other.focus();
+		const groups = [...e.currentTarget.querySelectorAll<HTMLFieldSetElement>("fieldset fieldset")];
+		const next = groups[groups.indexOf(group) + 1];
+		const target = next
+			? (next.querySelector<HTMLElement>("input:checked") ?? next.querySelector<HTMLElement>("input"))
+			: e.currentTarget.querySelector<HTMLElement>("button[type=submit]");
+		target?.focus();
+	}
 	return (
 		<form
 			ref={form}
-			onKeyDown={(e) => {
-				// Enter in one field must not send a form that still has blank questions.
-				if (e.key === "Enter" && e.target instanceof HTMLInputElement && !complete) e.preventDefault();
-			}}
+			onKeyDown={enter}
 			onSubmit={(e) => {
 				e.preventDefault();
 				if (disabled || !valid) return;
@@ -222,6 +246,7 @@ function AnswerForm({
 							prompt={prompt}
 							draft={drafts[i]}
 							labels={labels}
+							enterKeyHint={q.form ? "next" : "send"}
 							onChange={(draft) => setDrafts((prev) => prev.map((d, at) => (at === i ? draft : d)))}
 						/>
 					))}
